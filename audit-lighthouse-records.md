@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T07:45:33.675Z
+Updated: 2026-12-08T07:54:19.463Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -20,7 +20,7 @@ Interphase handed off slug verdict-counts-and-launch-records (MSP records, six S
 
 ## Next step
 
-The drive entered fix and runs it next.
+The drive entered review and runs it next.
 
 ## Decisions in force
 
