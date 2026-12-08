@@ -43,7 +43,8 @@
         "command": null
       },
       "credentials": [],
-      "trials": 1
+      "trials": 1,
+      "reach": "python3 --version"
     },
     {
       "name": "lighthouse:init skill",
@@ -63,7 +64,8 @@
         "command": null
       },
       "credentials": [],
-      "trials": 3
+      "trials": 3,
+      "reach": "claude --version"
     },
     {
       "name": "lighthouse:doctor skill",
@@ -83,7 +85,8 @@
         "command": null
       },
       "credentials": [],
-      "trials": 3
+      "trials": 3,
+      "reach": "claude --version"
     },
     {
       "name": "lighthouse:test skill",
@@ -115,7 +118,8 @@
         "command": null
       },
       "credentials": [],
-      "trials": 3
+      "trials": 3,
+      "reach": "claude --version"
     },
     {
       "name": "lighthouse:driver agent",
@@ -133,7 +137,8 @@
         "command": null
       },
       "credentials": [],
-      "trials": 3
+      "trials": 3,
+      "reach": "claude --version"
     },
     {
       "name": "plugin manifest and marketplace entry",
@@ -151,7 +156,8 @@
         "command": null
       },
       "credentials": [],
-      "trials": 1
+      "trials": 1,
+      "reach": "claude --version"
     }
   ],
   "credentials": {
@@ -213,5 +219,39 @@
     "adding the marketplace or installing, updating or removing the plugin in the person's own Claude Code configuration",
     "publishing a release or tag of the plugin"
   ],
-  "test_data": "Unit tests make scratch git repositories with a bare local remote, a temporary HOME and a stub gh through tests/scratch.py. The end-to-end harness builds fixture repositories from tests/fixtures/held-out/H1 to H6 through tests/e2e_harness.py: build(<fixture>, 'base') commits the base tree, while 'broken' and 'clean' cut the fixture's feature branch and merge each change folder as pull-request commits. Each fixture.json names its kind, feature branch, suite, changes, pull requests, bug markers, surfaces and expected verdicts."
+  "test_data": "Unit tests make scratch git repositories with a bare local remote, a temporary HOME and a stub gh through tests/scratch.py. The end-to-end harness builds fixture repositories from tests/fixtures/held-out/H1 to H6 through tests/e2e_harness.py: build(<fixture>, 'base') commits the base tree, while 'broken' and 'clean' cut the fixture's feature branch and merge each change folder as pull-request commits. Each fixture.json names its kind, feature branch, suite, changes, pull requests, bug markers, surfaces and expected verdicts.",
+  "measured": {
+    "commit": "cb9e447b5543c4efc2ab0c1f8963278db4470778",
+    "measured_at": "2026-12-08T16:49:00.318Z",
+    "setup_seconds": null,
+    "build_seconds": null,
+    "start_seconds": null,
+    "ready": null,
+    "drivers": {
+      "lighthouse command": {
+        "seconds": 0.078,
+        "exit": 0
+      },
+      "lighthouse:init skill": {
+        "seconds": 0.077,
+        "exit": 0
+      },
+      "lighthouse:doctor skill": {
+        "seconds": 0.077,
+        "exit": 0
+      },
+      "lighthouse:test skill": {
+        "seconds": 0.074,
+        "exit": 0
+      },
+      "lighthouse:driver agent": {
+        "seconds": 0.075,
+        "exit": 0
+      },
+      "plugin manifest and marketplace entry": {
+        "seconds": 0.072,
+        "exit": 0
+      }
+    }
+  }
 }
