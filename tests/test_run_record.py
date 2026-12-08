@@ -695,40 +695,6 @@ class RunRecordTest(unittest.TestCase):
         with open(other_path, "rb") as handle:
             self.assertEqual(handle.read(), other_bytes)
 
-    def test_rerun_into_same_folder_drops_earlier_sources(self):
-        first = green_run(self)
-        self.assertEqual(first.code, 0, first.stderr)
-        earlier_sources = ("core_commit", "feature_commit", "build", "suite", "paths")
-
-        stopped = Launched(
-            self, {"output": claude_output("I could not finish."), "exit": 1}, results=first.results, repo=first.repo, store=first.store
-        )
-        self.assertEqual(stopped.code, 0, stopped.stderr)
-        latest = newest_summary(first.store)
-        self.assertEqual(latest["verdict"], "blocked")
-        for key in earlier_sources:
-            with self.subTest(rerun="child stops early", key=key):
-                self.assertIsNone(latest[key])
-
-        second = green_run(self)
-        environment = {**scratch.environment(second.home, second.stubs), "PLUGIN_METRICS_DIR": second.store}
-        code, _, _ = scratch.run_lighthouse(["launch", "--repo", second.repo, "--feature", "feat/x", "--results", second.results], environment)
-        self.assertEqual(code, 2)
-        latest = newest_summary(second.store)
-        self.assertEqual(latest["verdict"], "blocked")
-        self.assertIsNone(latest["child_exit"])
-        for key in earlier_sources:
-            with self.subTest(rerun="refused", key=key):
-                self.assertIsNone(latest[key])
-
-        cut = mark_entry("suite", "start", "2026-10-16T10:00:00Z") + "\n" + '{"step": "suite", "edge": "en'
-        marked = Launched(self, replied(files={"marks.jsonl": cut}))
-        Launched(self, replied(), results=marked.results, repo=marked.repo, store=marked.store)
-        latest = newest_summary(marked.store)
-        for key in ("steps", "drives", "shared"):
-            with self.subTest(rerun="earlier cut marks", key=key):
-                self.assertIsNotNone(latest[key])
-
     def test_launch_refuses_previous_naming_the_results_folder(self):
         first = green_run(self)
         self.assertEqual(first.code, 0, first.stderr)

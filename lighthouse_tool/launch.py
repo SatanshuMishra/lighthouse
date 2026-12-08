@@ -1,4 +1,5 @@
 import argparse
+import datetime
 import json
 import os
 import shlex
@@ -7,11 +8,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from contextlib import ExitStack
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-from lighthouse_tool import child_reply, findings as findings_tool, metrics_writer, noninteractive, process_tree
+from lighthouse_tool import child_reply, metrics_writer, noninteractive, process_tree
 from lighthouse_tool import results as run_files, run_record, suite, verdict
 from lighthouse_tool.records import is_number, write_atomically
 from lighthouse_tool.repo import Parser, Refusal, require_root, toplevel
@@ -22,19 +24,6 @@ WORK = "work"
 CHILD = "child.json"
 CHILD_OUT = "child.out"
 LAUNCH = "launch.json"
-EARLIER_RUN_FILES = (
-    LAUNCH,
-    CHILD,
-    CHILD_OUT,
-    findings_tool.FINDINGS,
-    findings_tool.DRAFT,
-    verdict.VERDICT,
-    run_files.CHECKS,
-    run_files.PLAN,
-    run_files.RECORD,
-    *(name for name in run_record.RESULTS_SOURCES if name != findings_tool.FINDINGS),
-    *(build + suffix for build in suite.BUILDS for suffix in (suite.START_PID_SUFFIX, suite.START_EXIT_SUFFIX)),
-)
 CAFFEINATE = "caffeinate"
 SYSTEMD_INHIBIT = "systemd-inhibit"
 NO_KEEP_AWAKE = "none"
@@ -116,7 +105,6 @@ def switch_flag(switch: str) -> str:
 
 class Located(NamedTuple):
     root: Optional[str]
-    results: Optional[str]
     options: Optional[argparse.Namespace]
 
 
@@ -124,45 +112,99 @@ def located_run(arguments: List[str]) -> Located:
     try:
         located, _ = located_parser().parse_known_args(arguments)
     except Refusal:
-        return Located(None, None, None)
-    root = toplevel(located.repo) if located.repo is not None else None
-    if located.results is None:
-        return Located(root, None, located)
-    guarded = root if root is not None else enclosing_checkout(located.results)
-    if guarded is not None and suite.is_inside(guarded, located.results):
-        return Located(root, None, located)
-    return Located(root, os.path.realpath(located.results), located)
+        return Located(None, None)
+    return Located(toplevel(located.repo) if located.repo is not None else None, located)
 
 
-def enclosing_checkout(path: str) -> Optional[str]:
-    folder = os.path.realpath(path)
-    while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
-        folder = os.path.dirname(folder)
-    return toplevel(folder)
+class Interrupted(BaseException):
+    def __init__(self, number: int) -> None:
+        super().__init__(number)
+        self.number = number
+
+
+class Interruption:
+    def __init__(self, numbers: Tuple[int, ...]) -> None:
+        self.numbers = numbers
+        self.ending = False
+
+    def __call__(self, number: int, frame: Any) -> None:
+        if self.ending:
+            return
+        self.end()
+        raise Interrupted(number)
+
+    def end(self) -> None:
+        self.ending = True
+        for number in self.numbers:
+            signal.signal(number, signal.SIG_IGN)
+
+
+def caught_signals() -> Dict[int, Any]:
+    if threading.current_thread() is not threading.main_thread():
+        return {}
+    current = {number: signal.getsignal(number) for number in process_tree.FORWARDED_SIGNALS}
+    return {number: handler for number, handler in current.items() if handler is not signal.SIG_IGN}
+
+
+def installed(interruption: Interruption) -> None:
+    for number in interruption.numbers:
+        signal.signal(number, interruption)
+
+
+def restored(previous: Dict[int, Any]) -> None:
+    for number, handler in previous.items():
+        signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 def run(argv: List[str]) -> Outcome:
     located = located_run(argv[1:])
     recording = run_record.begun(located.root, located.options)
-    cleared = None
+    previous = caught_signals()
+    interruption = Interruption(tuple(previous))
+    claimed = None
     try:
-        if located.results is not None:
-            refuse_previous_as_results(located)
-            clear_earlier_run(located.results)
-            cleared = located.results
-        options = parser().parse_args(argv[1:])
-        refuse_final_beside_no_pr(options)
-        return launch(options, recording)
-    except (Refusal, OSError) as problem:
-        reason = refusal_reason(problem)
-        ending = run_record.Ending(blocked_text(reason), reason, None, None)
-        return refused(located.results, reason, run_record.finished(recording, cleared, ending))
+        installed(interruption)
+        try:
+            if located.options is not None:
+                refuse_previous_as_results(located.options)
+            options = parser().parse_args(argv[1:])
+            refuse_final_beside_no_pr(options)
+            refuse_results_inside(require_root(options.repo), options.results)
+            results = os.path.realpath(options.results)
+            run_files.claim(results, run_id_of(recording, options))
+            claimed = results
+            return launch(options, results, recording, interruption)
+        except (Refusal, OSError) as problem:
+            interruption.end()
+            reason = refusal_reason(problem)
+            ending = run_record.Ending(blocked_text(reason), reason, None, None)
+            return refused(claimed, reason, run_record.finished(recording, claimed, ending))
+    except Interrupted as stopped:
+        interruption.end()
+        return interrupted(recording, claimed, stopped.number)
+    finally:
+        restored(previous)
 
 
-def refused(results: Optional[str], reason: str, warnings: Tuple[str, ...]) -> Outcome:
-    if results is not None:
-        leave_blocked_line(results, reason)
-    return 2, json.dumps({"error": reason}), with_warnings("lighthouse launch: {}".format(reason), warnings)
+def interrupted(recording: Optional[run_record.Recording], claimed: Optional[str], number: int) -> Outcome:
+    name = signal.Signals(number).name
+    reason = "lighthouse launch was interrupted by {}".format(name)
+    line = blocked_text(reason)
+    warnings = run_record.finished(recording, claimed, run_record.Ending(line, reason, None, None, interrupted=name))
+    left = left_blocked_line(claimed, reason) if claimed is not None else ()
+    told = with_warnings("lighthouse launch: {}".format(reason), (*warnings, *left))
+    return process_tree.SIGNAL_EXIT_BASE + number, line, told
+
+
+def run_id_of(recording: Optional[run_record.Recording], options: argparse.Namespace) -> str:
+    if recording is not None:
+        return recording.run
+    return metrics_writer.run_id(run_record.run_name(options.feature), datetime.datetime.now(datetime.timezone.utc))
+
+
+def refused(claimed: Optional[str], reason: str, warnings: Tuple[str, ...]) -> Outcome:
+    left = left_blocked_line(claimed, reason) if claimed is not None else ()
+    return 2, json.dumps({"error": reason}), with_warnings("lighthouse launch: {}".format(reason), (*warnings, *left))
 
 
 def with_warnings(told: str, warnings: Tuple[str, ...]) -> str:
@@ -175,9 +217,9 @@ def refusal_reason(problem: Exception) -> str:
     return str(problem)
 
 
-def refuse_previous_as_results(located: Located) -> None:
-    previous = located.options.previous if located.options is not None else None
-    if previous is not None and os.path.realpath(previous) == located.results:
+def refuse_previous_as_results(options: argparse.Namespace) -> None:
+    previous, results = options.previous, options.results
+    if previous is not None and results is not None and os.path.realpath(previous) == os.path.realpath(results):
         raise Refusal("the --previous and --results folders must differ; give the new run its own results folder")
 
 
@@ -186,34 +228,24 @@ def refuse_final_beside_no_pr(options: argparse.Namespace) -> None:
         raise Refusal("--final opens the pull request whatever the verdict and --no-pr opens none; give one of them")
 
 
-def clear_earlier_run(results: str) -> None:
-    for name in EARLIER_RUN_FILES:
-        path = os.path.join(results, name)
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            raise Refusal("cannot clear {} from an earlier run: {}".format(path, error.strerror or error))
+def refuse_results_inside(root: str, results: str) -> None:
+    if suite.is_inside(root, results):
+        raise Refusal("the results folder {} is inside the repository {}; choose a folder outside it".format(results, root))
 
 
-def leave_blocked_line(results: str, reason: str) -> None:
+def left_blocked_line(claimed: str, reason: str) -> Tuple[str, ...]:
     try:
-        os.makedirs(results, exist_ok=True)
-        write_text(os.path.join(results, LAUNCH), blocked_text(reason) + "\n")
-    except (OSError, Refusal):
-        pass
+        write_text(os.path.join(claimed, LAUNCH), blocked_text(reason) + "\n")
+    except Refusal as problem:
+        return ("lighthouse launch: {}".format(problem),)
+    return ()
 
 
-def launch(options: argparse.Namespace, recording: Optional[run_record.Recording]) -> Outcome:
-    root = require_root(options.repo)
-    if suite.is_inside(root, options.results):
-        raise Refusal(
-            "the results folder {} is inside the repository {}; choose a folder outside it".format(options.results, root)
-        )
+def launch(
+    options: argparse.Namespace, results: str, recording: Optional[run_record.Recording], interruption: Interruption
+) -> Outcome:
     work = os.path.join(os.path.abspath(options.results), WORK)
     os.makedirs(work, exist_ok=True)
-    results = os.path.realpath(options.results)
     copy_record(results, options)
     keep_awake = keep_awake_tool()
     schema = child_reply.reply_schema()
@@ -226,9 +258,11 @@ def launch(options: argparse.Namespace, recording: Optional[run_record.Recording
     try:
         printed = printed_line(talk)
     except Refusal as problem:
+        interruption.end()
         reason = str(problem)
         ending = run_record.Ending(blocked_text(reason), reason, last.exit, session)
         return refused(results, reason, run_record.finished(recording, results, ending))
+    interruption.end()
     warnings = run_record.finished(recording, results, run_record.Ending(printed, talk.reason, last.exit, session))
     try:
         write_text(os.path.join(results, LAUNCH), printed + "\n")

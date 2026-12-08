@@ -143,11 +143,37 @@
             "owner"
           ],
           "question": "How often does a run have a spec?"
+        },
+        "pid": {
+          "type": "integer",
+          "description": "The process id of the lighthouse launch process that wrote run.start.",
+          "measured_from": "os.getpid() in lighthouse launch when it began the run.",
+          "unit": "id",
+          "includes": "The launch process itself.",
+          "excludes": "The child session and any process it started.",
+          "reading": "An id names the launch process while it lives; with pid_started it tells a later launch whether this run's launch is gone; null means unknown, and a run recorded before pid existed has none.",
+          "readers": [
+            "owner"
+          ],
+          "question": "Which process launched the run, and is it still running?"
+        },
+        "pid_started": {
+          "type": "number",
+          "description": "The start time process_tree reads for the launch process.",
+          "measured_from": "lighthouse_tool.process_tree.started_at for the launch process's pid, read from /proc on Linux and from ps on macOS.",
+          "unit": "seconds",
+          "includes": "Seconds since the Unix epoch at which the launch process started.",
+          "excludes": "The time the run.start line was written, which ts records.",
+          "reading": "A start time that differs from the one read later for the same pid by more than two seconds means that pid now runs another process; null means the start time could not be read.",
+          "readers": [
+            "owner"
+          ],
+          "question": "Is the process now at the recorded pid the launch that started this run?"
         }
       }
     },
     "run.end": {
-      "description": "The run's child session ended, written by lighthouse launch before the summary.",
+      "description": "The run's child session ended, written by lighthouse launch before the summary. For a gone run, whose launch process ended without writing a run end, a later launch in the same repository wrote run.end when it closed the run, not when the run ended, so the span from run.start to run.end is unknown.",
       "writer": "lighthouse launch",
       "readers": [
         "owner",
@@ -155,7 +181,8 @@
       ],
       "questions": [
         "How did the run end and how long did it take?",
-        "Which caller messages fall inside the run's span?"
+        "Which caller messages fall inside the run's span?",
+        "Which runs were interrupted or closed as gone?"
       ],
       "fields": {
         "verdict": {
@@ -165,7 +192,7 @@
           "unit": "none",
           "includes": "One of green, failures, blocked or unproven.",
           "excludes": "Any opinion beyond the computed verdict.",
-          "reading": "green means proven with no failure; failures means at least one confirmed failure; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
+          "reading": "green means proven with no failure; failures means at least one confirmed failure or at least one flaky failure, a flaky acceptance-line check or flaky new-behaviour path, which the summary's flaky_failures names; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
           "readers": [
             "owner",
             "a harness reading its child runs"
@@ -204,6 +231,20 @@
             "a harness reading its child runs"
           ],
           "question": "How long does a lighthouse run take?"
+        },
+        "interrupted": {
+          "type": "string",
+          "description": "How the run was stopped, when it did not end by itself.",
+          "measured_from": "The signal lighthouse launch caught after run.start, or gone when a later launch found the launch process ended without a run end and closed the run.",
+          "unit": "text",
+          "includes": "The signal name SIGINT, SIGTERM, SIGHUP or SIGQUIT for a launch stopped by a signal, or gone for a run a later launch closed.",
+          "excludes": "Runs that ended without a signal, and a launch killed by a signal it cannot catch, which the next launch closes as gone.",
+          "reading": "A signal name means a signal stopped the launch; gone means a later launch closed the run because its launch process ended without a run end, so its run.end was written when that later launch closed the run, not when the run ended, and its span from run.start to run.end is unknown; null means the run was not interrupted.",
+          "readers": [
+            "owner",
+            "a harness reading its child runs"
+          ],
+          "question": "How often are runs interrupted, and how?"
         }
       }
     }
@@ -227,12 +268,12 @@
       },
       "ended": {
         "type": "string",
-        "description": "When the run ended.",
+        "description": "When the run ended; null for a gone run, whose end no source holds.",
         "measured_from": "The time lighthouse launch took when it appended run.end, after the child session ended.",
         "unit": "timestamp",
         "includes": "A UTC time as YYYY-MM-DDTHH:MM:SSZ.",
         "excludes": "Fractions of a second.",
-        "reading": "A later time means later; order runs and state periods by started, never the envelope ts; null means unknown.",
+        "reading": "A later time means later; order runs and state periods by started, never the envelope ts; null means unknown, and is always null for a gone run, whose launch process ended without writing a run end.",
         "readers": [
           "owner",
           "a harness reading its child runs"
@@ -241,12 +282,12 @@
       },
       "run_seconds": {
         "type": "number",
-        "description": "How long the run took from run.start to run.end.",
+        "description": "How long the run took from run.start to run.end; null for a gone run, whose end no source holds.",
         "measured_from": "The time of run.end minus the time of run.start, as launch took them.",
         "unit": "seconds",
         "includes": "The whole child session and launch's own work before and after it.",
         "excludes": "The caller's work before launch started and after it ended.",
-        "reading": "Higher means longer; 0 means no time was recorded; null means unknown.",
+        "reading": "Higher means longer; 0 means no time was recorded; null means unknown, and is always null for a gone run.",
         "readers": [
           "owner",
           "a harness reading its child runs"
@@ -260,7 +301,7 @@
         "unit": "none",
         "includes": "One of green, failures, blocked or unproven.",
         "excludes": "Any opinion beyond the computed verdict.",
-        "reading": "green means proven with no failure; failures means at least one confirmed failure; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
+        "reading": "green means proven with no failure; failures means at least one confirmed failure or at least one flaky failure, a flaky acceptance-line check or flaky new-behaviour path, which the summary's flaky_failures names; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
         "readers": [
           "owner",
           "a harness reading its child runs"
@@ -286,6 +327,20 @@
           "a harness reading its child runs"
         ],
         "question": "Why are runs blocked?"
+      },
+      "interrupted": {
+        "type": "string",
+        "description": "How the run was stopped, when it did not end by itself.",
+        "measured_from": "The signal lighthouse launch caught after run.start, or gone when a later launch found the launch process ended without a run end and closed the run.",
+        "unit": "text",
+        "includes": "The signal name SIGINT, SIGTERM, SIGHUP or SIGQUIT for a launch stopped by a signal, or gone for a run a later launch closed.",
+        "excludes": "Runs that ended without a signal, and a launch killed by a signal it cannot catch, which the next launch closes as gone.",
+        "reading": "A signal name means a signal stopped the launch; gone means a later launch closed the run because its launch process ended without a run end, so its ended and run_seconds are null and its run.end was written when that later launch closed the run, not when the run ended, so its span from run.start to run.end is unknown; null means the run was not interrupted.",
+        "readers": [
+          "owner",
+          "a harness reading its child runs"
+        ],
+        "question": "How often are runs interrupted, and how?"
       },
       "core": {
         "type": "string",
@@ -416,6 +471,34 @@
           "owner"
         ],
         "question": "How many flaky tests and paths does a run report?"
+      },
+      "flaky_failures": {
+        "type": "array",
+        "description": "The flaky acceptance-line checks and flaky new-behaviour paths that made the verdict failures.",
+        "measured_from": "The flaky_failures list in the flaky-failures.json lighthouse verdict wrote in the results folder, from the same judgement as the verdict.",
+        "unit": "id",
+        "includes": "Every flaky acceptance-line check by its id and every flaky new-behaviour path by its name, in the order the verdict line's flaky list holds them.",
+        "excludes": "Flaky suite tests and flaky neighbour paths, which never make the verdict failures, and confirmed failures, which failures counts.",
+        "reading": "Each item names a flaky failure; an empty list means none made the verdict failures; null means the run wrote no flaky-failures.json or it could not be read.",
+        "readers": [
+          "owner",
+          "a harness reading its child runs"
+        ],
+        "question": "Which flaky checks and paths made a run's verdict failures?",
+        "items": {
+          "type": "string",
+          "description": "One flaky failure.",
+          "measured_from": "An entry of the flaky_failures list in flaky-failures.json.",
+          "unit": "id",
+          "includes": "An acceptance-line check id or a new-behaviour path name.",
+          "excludes": "Suite tests and neighbour paths.",
+          "reading": "A name identifies the flaky check or path; null means unknown.",
+          "readers": [
+            "owner",
+            "a harness reading its child runs"
+          ],
+          "question": "Which flaky check or path made the verdict failures?"
+        }
       },
       "build": {
         "type": "object",
