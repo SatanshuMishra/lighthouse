@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T07:07:03.520Z
+Updated: 2026-12-08T07:07:10.221Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -16,11 +16,11 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 
 ## Where things stand
 
-Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. Glossary terms (Flaky failure, Claim, Interrupted run, Gone launch) and ADRs 0016 to 0018 are written, uncommitted, for pipeline setup to carry. Next is pipeline setup.
+Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. pipeline setup pushed FEATURE branch fix/verdict-counts-and-launch-records and carried the glossary terms and ADRs 0016 to 0018 into the run home; the drive holds the run and one background drive wait is running.
 
 ## Next step
 
-The drive entered amend-spec and runs it next.
+When the background pipeline drive wait returns, report its next sentence, the run's state and the pull request links, then park or close this thread as pipeline:run's Continuity section says.
 
 ## Decisions in force
 
@@ -38,7 +38,7 @@ The drive entered amend-spec and runs it next.
 ## Where the details live
 
 - Spec, record, items and decisions: docs/specs/verdict-counts-and-launch-records.* (gitignored)
-- Run home and facts file: ~/.mitosis/lighthouse/verdict-counts-and-launch-records/facts.json
+- Run home: ~/.mitosis/lighthouse/verdict-counts-and-launch-records/ (facts.json, CHARTER.md, run.zsh, records/)
 - Pipeline-side hand-over note: lighthouse-records-handover.md in the parent session's shared notes folder
 
 - Intent: /Users/Shared/pipeline-audit-2026-12/INTENT.md (I1 to I11, directives M1 and M7 for lighthouse)
