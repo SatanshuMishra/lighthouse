@@ -156,9 +156,15 @@ def closed_gone_runs(repo: str, environ: Mapping[str, str]) -> Tuple[str, ...]:
         return ()
     except OSError as error:
         return ("lighthouse launch: cannot list {} to close gone runs: {}".format(folder, error.strerror or error),)
-    found = [open_run(os.path.join(folder, name), name[: -len(metrics_writer.EVENT_SUFFIX)]) for name in names]
-    gone = [run for run in found if run is not None and is_gone(run.start["pid"], run.start["pid_started"])]
-    return tuple(warning for run in gone for warning in closed_run(repo, run, environ))
+    found = [gone_open_run(os.path.join(folder, name), name[: -len(metrics_writer.EVENT_SUFFIX)]) for name in names]
+    return tuple(warning for run in found if run is not None for warning in closed_run(repo, run, environ))
+
+
+def gone_open_run(path: str, run: str) -> Optional[OpenRun]:
+    seen = open_run(path, run)
+    if seen is None or not is_gone(seen.start["pid"], seen.start["pid_started"]):
+        return None
+    return open_run(path, run)
 
 
 def event_lines(path: str) -> Optional[List[Any]]:
