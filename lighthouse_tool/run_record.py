@@ -5,7 +5,7 @@ import os
 import re
 from typing import Any, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Tuple
 
-from lighthouse_tool import cli, mark, metrics_writer, spend, verdict
+from lighthouse_tool import cli, mark, metrics_writer, process_tree, spend, suite, verdict
 from lighthouse_tool.records import is_number, json_object
 from lighthouse_tool.repo import Refusal, repository_folder
 
@@ -23,6 +23,8 @@ OWN_SPEND = "own"
 RESULTS_SOURCES = (verdict.COMMITS, verdict.FINDINGS, verdict.SUITE, verdict.RETEST, mark.MARKS)
 PARENT_PROBLEM = "lighthouse launch: --parent or PLUGIN_METRICS_PARENT is not <plugin>/<run id>, so the run records no parent"
 SECONDS_DIGITS = 3
+GONE = "gone"
+GONE_REASON = "the lighthouse launch process ended without writing a run end; a later launch closed the run"
 SPEND_FIELDS = (
     "usd",
     "price_date",
@@ -54,6 +56,7 @@ class Ending(NamedTuple):
     reason: Optional[str]
     child_exit: Optional[int]
     child_session: Optional[str]
+    interrupted: Optional[str] = None
 
 
 def run_name(feature: Optional[str]) -> str:
@@ -106,6 +109,8 @@ def start_fields(options: argparse.Namespace) -> Dict[str, Any]:
         "retest": options.previous is not None,
         "final": bool(options.final),
         "spec": options.spec is not None,
+        "pid": os.getpid(),
+        "pid_started": process_tree.started_at(os.getpid()),
     }
 
 
@@ -123,9 +128,10 @@ def begun(root: Optional[str], options: Optional[argparse.Namespace]) -> Optiona
     parent = chosen_parent(options.parent)
     accepted = parent if parent is not None and well_formed_parent(parent) else None
     environ = writer_environment(accepted)
+    closed = closed_gone_runs(repo, environ)
     fields = start_fields(options)
     catalogue = read_catalogue()
-    warnings = present(
+    warnings = closed + present(
         (
             PARENT_PROBLEM if parent is not None and accepted is None else None,
             metrics_writer.append_event(PLUGIN, version, repo, run, RUN_START, fields, environ=environ, now=start),
@@ -137,13 +143,124 @@ def begun(root: Optional[str], options: Optional[argparse.Namespace]) -> Optiona
     return Recording(repo, run, start, version, environ, fields, warnings)
 
 
+class OpenRun(NamedTuple):
+    run: str
+    start: Dict[str, Any]
+
+
+def closed_gone_runs(repo: str, environ: Mapping[str, str]) -> Tuple[str, ...]:
+    folder = os.path.dirname(metrics_writer.event_path(metrics_writer.store_root(environ), PLUGIN, repo, EMPTY_NAME))
+    try:
+        names = sorted(name for name in os.listdir(folder) if name.endswith(metrics_writer.EVENT_SUFFIX))
+    except FileNotFoundError:
+        return ()
+    except OSError as error:
+        return ("lighthouse launch: cannot list {} to close gone runs: {}".format(folder, error.strerror or error),)
+    found = [gone_open_run(os.path.join(folder, name), name[: -len(metrics_writer.EVENT_SUFFIX)]) for name in names]
+    return tuple(warning for run in found if run is not None for warning in closed_run(repo, run, environ))
+
+
+def gone_open_run(path: str, run: str) -> Optional[OpenRun]:
+    seen = open_run(path, run)
+    if seen is None or not is_gone(seen.start["pid"], seen.start["pid_started"]):
+        return None
+    return open_run(path, run)
+
+
+def event_lines(path: str) -> Optional[List[Any]]:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return [json.loads(line) for line in handle.read().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return None
+
+
+def open_run(path: str, run: str) -> Optional[OpenRun]:
+    lines = event_lines(path)
+    events = [line for line in lines or [] if isinstance(line, dict)]
+    starts = [event for event in events if event.get("event") == RUN_START]
+    if not starts or any(event.get("event") == RUN_END for event in events):
+        return None
+    start = starts[0]
+    pid, pid_started = start.get("pid"), start.get("pid_started")
+    if not (isinstance(pid, int) and not isinstance(pid, bool) and is_number(pid_started)):
+        return None
+    return OpenRun(run, start)
+
+
+def is_gone(pid: int, pid_started: float) -> bool:
+    if not process_tree.runs_as_ours(pid):
+        return True
+    started = process_tree.started_at(pid)
+    return started is not None and abs(started - pid_started) > suite.CLOCK_SLACK_SECONDS
+
+
+def closing_environment(environ: Mapping[str, str], start: Dict[str, Any]) -> Dict[str, str]:
+    carried = {
+        name: value
+        for name, value in ((metrics_writer.PARENT_VARIABLE, start.get("parent")), (metrics_writer.SESSION_VARIABLE, start.get("session")))
+        if isinstance(value, str) and value
+    }
+    dropped = (metrics_writer.PARENT_VARIABLE, metrics_writer.SESSION_VARIABLE)
+    return {**{name: value for name, value in environ.items() if name not in dropped}, **carried}
+
+
+def flag(value: Any) -> Optional[bool]:
+    return value if isinstance(value, bool) else None
+
+
+def gone_summary(start: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "started": text(start.get("ts")),
+        "ended": None,
+        "run_seconds": None,
+        "verdict": "blocked",
+        "reason": GONE_REASON,
+        "interrupted": GONE,
+        "core": text(start.get("core")),
+        "feature": text(start.get("feature")),
+        "core_commit": None,
+        "feature_commit": None,
+        "retest": flag(start.get("retest")),
+        "final": flag(start.get("final")),
+        "spec": flag(start.get("spec")),
+        "failures": None,
+        "unproven": None,
+        "flaky": None,
+        "flaky_failures": None,
+        "build": None,
+        "suite": None,
+        "paths": None,
+        **dict.fromkeys(SPEND_FIELDS),
+        "child_exit": None,
+        "child_session": None,
+        "results": text(start.get("results")),
+        "spend_scope": OWN_SPEND,
+        "imported": False,
+    }
+
+
+def closed_run(repo: str, gone: OpenRun, environ: Mapping[str, str]) -> Tuple[str, ...]:
+    closing = closing_environment(environ, gone.start)
+    version = text(gone.start.get("plugin_version"))
+    end_fields = {"verdict": "blocked", "child_exit": None, "run_seconds": None, "interrupted": GONE}
+    ended = metrics_writer.append_event(PLUGIN, version, repo, gone.run, RUN_END, end_fields, environ=closing)
+    summarised = metrics_writer.write_summary(PLUGIN, version, repo, gone.run, gone_summary(gone.start), environ=closing)
+    return present((ended, summarised))
+
+
 def finished(recording: Optional[Recording], results: Optional[str], ending: Ending) -> Tuple[str, ...]:
     if recording is None:
         return ()
     end = datetime.datetime.now(datetime.timezone.utc)
     line = json_object(ending.line) or {}
     elapsed = round((end - recording.start).total_seconds(), SECONDS_DIGITS)
-    end_fields = {"verdict": choice(line.get("verdict"), verdict.VERDICTS), "child_exit": ending.child_exit, "run_seconds": elapsed}
+    end_fields = {
+        "verdict": choice(line.get("verdict"), verdict.VERDICTS),
+        "child_exit": ending.child_exit,
+        "run_seconds": elapsed,
+        "interrupted": ending.interrupted,
+    }
     ended = metrics_writer.append_event(
         PLUGIN, recording.plugin_version, recording.repo, recording.run, RUN_END, end_fields, environ=recording.environ, now=end
     )
@@ -198,6 +315,7 @@ def summary_fields(
         "run_seconds": elapsed,
         "verdict": choice(line.get("verdict"), verdict.VERDICTS),
         "reason": summary_reason(ending, line),
+        "interrupted": ending.interrupted,
         "core": fields["core"],
         "feature": fields["feature"],
         "core_commit": commits["core"] if commits is not None else None,
@@ -208,6 +326,7 @@ def summary_fields(
         "failures": length(line.get("failures")),
         "unproven": length(line.get("unproven")),
         "flaky": length(line.get("flaky")),
+        "flaky_failures": recorded_flaky_failures(results),
         "build": build_summary(found.get("build")),
         "suite": suite_summary(results) if results is not None else None,
         "paths": paths_summary(found.get("paths"), carried_names(results)),
@@ -218,6 +337,12 @@ def summary_fields(
         "spend_scope": OWN_SPEND,
         "imported": False,
     }
+
+
+def recorded_flaky_failures(results: Optional[str]) -> Optional[List[str]]:
+    found = verdict.optional_json(os.path.join(results, verdict.FLAKY_FAILURES)) if results is not None else None
+    names = found.get("flaky_failures") if isinstance(found, dict) else None
+    return names if isinstance(names, list) and all(isinstance(name, str) for name in names) else None
 
 
 def build_summary(build: Any) -> Optional[Dict[str, Any]]:

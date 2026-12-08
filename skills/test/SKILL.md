@@ -12,7 +12,7 @@ Prove the FEATURE branch works: its suite, its new behaviour as used, and its ne
 - `--repo <path>`: the repository under test.
 - `--core <branch>`: the core branch, the long-lived branch the repository ships from.
 - `--feature <branch>`: the FEATURE branch holding the merged changes under test.
-- `--results <dir>`: the results folder this run writes into.
+- `--results <dir>`: the results folder this run writes into, new or empty: `lighthouse launch` refuses a folder that holds anything, so every run gets its own.
 - `--previous <dir>`: an earlier results folder for the same FEATURE branch, never the same folder as `--results`; this run retests only what failed there and what new commits touched.
 - `--spec <path>`: the spec, when one exists.
 - `--record <path>`: the interphase record holding the acceptance lines; without it, a record beside `--spec` named like the spec with `.record.json` in place of `.md`.
@@ -32,10 +32,10 @@ The session a person or another program starts holds `lighthouse launch` by its 
 Without `--child`, do only this, so the calling session never carries the run's work. `lighthouse launch` records the run's start, end and summary, with its own spend, in the metrics store:
 
 1. Start `lighthouse launch <the flags you were given> --repo <repo> --parent <plugin>/<run>` in the background, with run_in_background, passing `--parent` only when you were given `--parent`, with the value you were given, and never a placeholder. It starts the child session with `--child` and the same flags, keeps the machine awake while it runs, and writes the child's verdict line to `<results>/launch.json`.
-2. Wait for that command's completion notice, and run nothing else meanwhile. Once the notice arrives, read `<results>/launch.json`.
+2. Wait for that command's completion notice, and run nothing else meanwhile. Once the notice arrives, read `<results>/launch.json`, unless the command exited 2: then it refused the run, so take the reason from the refusal line it printed, never from `<results>/launch.json`, give any next launch a new results folder, and stop as Stopping early says.
 3. When that line holds a `reason`, say it in one line. Print the line in `<results>/launch.json`, unchanged, as the last line of the reply. `lighthouse launch` has already recorded the run in the metrics store, so never run Stopping early for it.
 
-When `lighthouse launch` ended without writing `<results>/launch.json`, such as when it refused a results folder inside the checkout, stop as Stopping early says, with its reason.
+When `lighthouse launch` exited with another code and wrote no `<results>/launch.json`, such as when it was killed, stop as Stopping early says, with the last line it printed as the reason.
 
 With `--child`, run the Steps below.
 
