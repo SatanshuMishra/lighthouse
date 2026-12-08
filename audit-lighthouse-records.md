@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: parked
-Updated: 2026-12-08T17:10:34.048Z
+Updated: 2026-12-08T17:10:57.762Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -12,7 +12,7 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 - [ ] c1 The final JSON verdict line and findings.json keep every existing field and meaning, and a new separate field names flaky paths, so a verdict of failures always has failures or flaky paths behind it (M7, N12).
 - [ ] c2 A lighthouse launch that is interrupted writes a run end for its run (M1, D12).
 - [ ] c3 A relaunch of the same run writes to a new results folder and never reuses one an earlier launch used (M1, D12).
-- [ ] c4 pipeline drive wait returns for this run, and its next sentence, state and pull request links are reported.
+- [x] c4 pipeline drive wait returns for this run, and its next sentence, state and pull request links are reported. evidence: the second drive wait returned awaiting-feature-merge with next sentence and FEATURE pull request https://github.com/SatanshuMishra/lighthouse/pull/38 reported to the parent session
 
 ## Where things stand
 
