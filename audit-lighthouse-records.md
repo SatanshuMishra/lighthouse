@@ -1,7 +1,7 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T06:52:16.994Z
-Next ids: c5 D4 R2 S1
+Updated: 2026-12-08T07:06:38.324Z
+Next ids: c5 D5 R2 S1
 
 ## Goal
 
@@ -27,6 +27,7 @@ When the spec review reports, fix its issues, rerender and recheck, run tree_gua
 - D1 The verdict line and findings.json keep every key and meaning; flaky failures go to a new flaky-failures.json written by lighthouse verdict, the report's Verdict section and the run summary's new flaky_failures field, because h13 and h14 are closed owned formats the pipeline validates against its own copy.
 - D2 A results folder belongs to one launch: launch refuses a folder that holds anything and claims an absent or empty one with an exclusive claim.json; a refused launch writes nothing there.
 - D3 A launch stopped by SIGINT, SIGTERM, SIGHUP or SIGQUIT writes run.end and its summary as blocked with interrupted naming the signal; the next launch in the repository closes a run whose launch process is gone, with interrupted gone.
+- D4 hand-off: build verdict-counts-and-launch-records through the pipeline drive as one MSP: Hand off as written: pipeline setup cuts fix/verdict-counts-and-launch-records and the drive builds the one MSP records, reviews it, ships and integrates it unattended; the run asks the owner nothing and never merges.
 
 ## Open risks
 
