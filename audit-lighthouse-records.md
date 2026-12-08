@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: parked
-Updated: 2026-12-08T08:15:10.499Z
+Updated: 2026-12-08T16:12:29.116Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -20,9 +20,7 @@ Interphase handed off slug verdict-counts-and-launch-records (MSP records, six S
 
 ## Next step
 
-The owner merges https://github.com/SatanshuMishra/lighthouse/pull/37 (mitosis/records into fix/verdict-counts-and-launch-records); then a session resumes this thread and runs pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug verdict-counts-and-launch-records --name merged, which carries integration and the FEATURE pull request.
-
-Needs: D4, R1.
+The drive entered post-merge and runs it next.
 
 ## Decisions in force
 
