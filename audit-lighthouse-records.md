@@ -1,7 +1,7 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T06:27:32.090Z
-Next ids: c5 D1 R1 S1
+Updated: 2026-12-08T06:50:40.354Z
+Next ids: c5 D4 R2 S1
 
 ## Goal
 
@@ -16,19 +16,27 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 
 ## Where things stand
 
-Not started.
+Interphase has written the spec docs/specs/verdict-counts-and-launch-records.md and its record, items and decisions (slug verdict-counts-and-launch-records, MSP records, six Steps); render and both checks pass, and the one spec review is running.
 
 ## Next step
 
-Run lighthouse readiness on the checkout, then invoke interphase:feature with the request naming INTENT.md's lighthouse row, I1 to I11 as owner-stated, and Work autonomously.
+Fix what the one spec review reports, rerender and recheck, promote glossary terms and decision records, run tree_guard verify, hand off, then write facts.json and run pipeline setup and drive start.
 
 ## Decisions in force
 
+- D1 The verdict line and findings.json keep every key and meaning; flaky failures go to a new flaky-failures.json written by lighthouse verdict, the report's Verdict section and the run summary's new flaky_failures field, because h13 and h14 are closed owned formats the pipeline validates against its own copy.
+- D2 A results folder belongs to one launch: launch refuses a folder that holds anything and claims an absent or empty one with an exclusive claim.json; a refused launch writes nothing there.
+- D3 A launch stopped by SIGINT, SIGTERM, SIGHUP or SIGQUIT writes run.end and its summary as blocked with interrupted naming the signal; the next launch in the repository closes a run whose launch process is gone, with interrupted gone.
+
 ## Open risks
+
+- R1 A pipeline drive that relaunches lighthouse into the same results folder now gets a refusal (exit 2); the pipeline must give each launch its own folder.
 
 ## Settled, do not reopen
 
 ## Where the details live
+
+- Spec, record, items and decisions: docs/specs/verdict-counts-and-launch-records.* (gitignored)
 
 - Intent: /Users/Shared/pipeline-audit-2026-12/INTENT.md (I1 to I11, directives M1 and M7 for lighthouse)
 - Defects: /Users/Shared/pipeline-audit-2026-12/METRICS-DEFECTS.md (N12, D12) and evidence/ beside it
