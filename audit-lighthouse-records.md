@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: parked
-Updated: 2026-12-08T17:09:23.393Z
+Updated: 2026-12-08T17:10:34.048Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -20,7 +20,7 @@ Interphase handed off slug verdict-counts-and-launch-records (MSP records, six S
 
 ## Next step
 
-The drive entered feature-pr and runs it next.
+The drive entered awaiting-feature-merge: the feature pull request is ready to merge; it resumes on pipeline drive event --name feature-merged.
 
 ## Decisions in force
 
