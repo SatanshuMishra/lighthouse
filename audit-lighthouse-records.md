@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T07:06:43.956Z
+Updated: 2026-12-08T07:07:03.520Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -20,9 +20,7 @@ Interphase handed off slug verdict-counts-and-launch-records (MSP records, six S
 
 ## Next step
 
-Run pipeline setup for slug verdict-counts-and-launch-records with ~/.mitosis/lighthouse/verdict-counts-and-launch-records/facts.json, fix any problem it names, then pipeline drive supervisor, pipeline drive start and one background pipeline drive wait.
-
-Needs: D4, R1.
+The drive entered amend-spec and runs it next.
 
 ## Decisions in force
 
