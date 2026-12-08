@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: parked
-Updated: 2026-12-08T17:10:57.762Z
+Updated: 2026-12-08T17:11:02.991Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -16,11 +16,13 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 
 ## Where things stand
 
-Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. pipeline setup pushed FEATURE branch fix/verdict-counts-and-launch-records; the drive built, reviewed and shipped MSP records as https://github.com/SatanshuMishra/lighthouse/pull/37 (mitosis/records into the FEATURE branch, lighthouse 0.10.0, 23 files) and rests in awaiting-merge; CI's validate passed and test (3.9), test (3.14) and trial-on-macos were still pending when the wait returned.
+Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. pipeline setup pushed FEATURE branch fix/verdict-counts-and-launch-records; the drive built, reviewed and shipped MSP records as https://github.com/SatanshuMishra/lighthouse/pull/37 (mitosis/records into the FEATURE branch, lighthouse 0.10.0, 23 files) which the owner merged at cb9e447; lighthouse run 1 proved the FEATURE branch green (28 of 28 acceptance checks, no failures, unproven or flaky), integration committed a refreshed .lighthouse/profile.json (3fc6192), and the drive opened FEATURE pull request https://github.com/SatanshuMishra/lighthouse/pull/38 into main and rests in awaiting-feature-merge; on 38, validate and trial-on-macos passed and test (3.9) and test (3.14) were pending when the wait returned.
 
 ## Next step
 
-The drive entered awaiting-feature-merge: the feature pull request is ready to merge; it resumes on pipeline drive event --name feature-merged.
+The owner merges FEATURE pull request https://github.com/SatanshuMishra/lighthouse/pull/38 (fix/verdict-counts-and-launch-records into main); then a session resumes this thread, syncs, and runs pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug verdict-counts-and-launch-records --name feature-merged, which carries clean-up and the release tag.
+
+Needs: D4, R1.
 
 ## Decisions in force
 
