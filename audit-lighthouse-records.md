@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T06:50:40.354Z
+Updated: 2026-12-08T06:52:16.994Z
 Next ids: c5 D4 R2 S1
 
 ## Goal
@@ -16,11 +16,11 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 
 ## Where things stand
 
-Interphase has written the spec docs/specs/verdict-counts-and-launch-records.md and its record, items and decisions (slug verdict-counts-and-launch-records, MSP records, six Steps); render and both checks pass, and the one spec review is running.
+Interphase has written the spec docs/specs/verdict-counts-and-launch-records.md and its record, items and decisions (slug verdict-counts-and-launch-records, MSP records, six Steps); render and both checks pass, and the one spec review is running. Glossary terms (Flaky failure, Claim, Interrupted run, Gone launch) and ADRs 0016 to 0018 are written, uncommitted, for pipeline setup to carry.
 
 ## Next step
 
-Fix what the one spec review reports, rerender and recheck, promote glossary terms and decision records, run tree_guard verify, hand off, then write facts.json and run pipeline setup and drive start.
+When the spec review reports, fix its issues, rerender and recheck, run tree_guard verify, hand off, then run pipeline setup with the written facts file and start the drive.
 
 ## Decisions in force
 
@@ -37,6 +37,8 @@ Fix what the one spec review reports, rerender and recheck, promote glossary ter
 ## Where the details live
 
 - Spec, record, items and decisions: docs/specs/verdict-counts-and-launch-records.* (gitignored)
+- Run home and facts file: ~/.mitosis/lighthouse/verdict-counts-and-launch-records/facts.json
+- Pipeline-side hand-over note: lighthouse-records-handover.md in the parent session's shared notes folder
 
 - Intent: /Users/Shared/pipeline-audit-2026-12/INTENT.md (I1 to I11, directives M1 and M7 for lighthouse)
 - Defects: /Users/Shared/pipeline-audit-2026-12/METRICS-DEFECTS.md (N12, D12) and evidence/ beside it
