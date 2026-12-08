@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
 Status: active
-Updated: 2026-12-08T07:06:38.324Z
+Updated: 2026-12-08T07:06:43.956Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -16,11 +16,13 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 
 ## Where things stand
 
-Interphase has written the spec docs/specs/verdict-counts-and-launch-records.md and its record, items and decisions (slug verdict-counts-and-launch-records, MSP records, six Steps); render and both checks pass, and the one spec review is running. Glossary terms (Flaky failure, Claim, Interrupted run, Gone launch) and ADRs 0016 to 0018 are written, uncommitted, for pipeline setup to carry.
+Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. Glossary terms (Flaky failure, Claim, Interrupted run, Gone launch) and ADRs 0016 to 0018 are written, uncommitted, for pipeline setup to carry. Next is pipeline setup.
 
 ## Next step
 
-When the spec review reports, fix its issues, rerender and recheck, run tree_guard verify, hand off, then run pipeline setup with the written facts file and start the drive.
+Run pipeline setup for slug verdict-counts-and-launch-records with ~/.mitosis/lighthouse/verdict-counts-and-launch-records/facts.json, fix any problem it names, then pipeline drive supervisor, pipeline drive start and one background pipeline drive wait.
+
+Needs: D4, R1.
 
 ## Decisions in force
 
