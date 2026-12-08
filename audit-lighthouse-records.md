@@ -1,6 +1,6 @@
 # audit-lighthouse-records: Lighthouse's share of the 2026-12-07 pipeline audit: a verdict that agrees with its counts, and launch records that survive interruption
-Status: active
-Updated: 2026-12-08T08:14:36.680Z
+Status: parked
+Updated: 2026-12-08T08:15:10.499Z
 Next ids: c5 D5 R2 S1
 
 ## Goal
@@ -16,11 +16,13 @@ Implement M7 and M1 (as it bears on lighthouse's own records) from /Users/Shared
 
 ## Where things stand
 
-Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. pipeline setup pushed FEATURE branch fix/verdict-counts-and-launch-records and carried the glossary terms and ADRs 0016 to 0018 into the run home; the drive holds the run and one background drive wait is running.
+Interphase handed off slug verdict-counts-and-launch-records (MSP records, six Steps, 0 unproven criteria, 15 assumptions); its one spec review's ten issues are fixed. pipeline setup pushed FEATURE branch fix/verdict-counts-and-launch-records; the drive built, reviewed and shipped MSP records as https://github.com/SatanshuMishra/lighthouse/pull/37 (mitosis/records into the FEATURE branch, lighthouse 0.10.0, 23 files) and rests in awaiting-merge; CI's validate passed and test (3.9), test (3.14) and trial-on-macos were still pending when the wait returned.
 
 ## Next step
 
-The drive entered awaiting-merge: pull requests are ready to merge; it resumes on pipeline drive event --name merged.
+The owner merges https://github.com/SatanshuMishra/lighthouse/pull/37 (mitosis/records into fix/verdict-counts-and-launch-records); then a session resumes this thread and runs pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug verdict-counts-and-launch-records --name merged, which carries integration and the FEATURE pull request.
+
+Needs: D4, R1.
 
 ## Decisions in force
 
