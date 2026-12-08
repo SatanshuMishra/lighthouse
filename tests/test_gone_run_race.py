@@ -1,5 +1,7 @@
 import argparse
 import os
+import subprocess
+import sys
 import unittest
 from typing import Any, Dict, List, Optional
 from unittest import mock
@@ -11,6 +13,8 @@ from tests.accept_support import json_lines, read_json
 VERSION = "0.9.0"
 RACING_RUN = "feat-racing.20261201T000000Z"
 REAL_SUMMARY = {"verdict": "green", "interrupted": None, "usd": 7.25, "run_seconds": 5.0}
+REAP_SECONDS = 30
+real_kill = os.kill
 
 
 class GoneRunRaceTest(unittest.TestCase):
@@ -47,21 +51,44 @@ class GoneRunRaceTest(unittest.TestCase):
     def summary(self) -> Optional[Dict[str, Any]]:
         return read_json(metrics_writer.summary_path(self.store, run_record.PLUGIN, self.folder, RACING_RUN))
 
+    def start_launch(self) -> "subprocess.Popen[bytes]":
+        launch = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(self.reap, launch)
+        return launch
+
+    def reap(self, launch: "subprocess.Popen[bytes]") -> None:
+        if launch.stdin is not None and not launch.stdin.closed:
+            launch.stdin.close()
+        launch.wait(timeout=REAP_SECONDS)
+
     def test_a_launch_that_ends_while_the_closer_checks_its_process_keeps_its_own_end(self):
+        launch = self.start_launch()
+        pid_started = process_tree.started_at(launch.pid)
+        self.assertIsNotNone(pid_started)
         self.append(
             run_record.RUN_START,
-            {"core": "main", "feature": "feat/racing", "pid": os.getpid(), "pid_started": process_tree.started_at(os.getpid())},
+            {"core": "main", "feature": "feat/racing", "pid": launch.pid, "pid_started": pid_started},
         )
+        checked: List[int] = []
 
-        def ended_then_exited(pid: int, pid_started: float) -> bool:
-            self.launch_ends_and_exits()
-            return True
+        def launch_ends_before_the_signal_lands(pid: int, number: int) -> None:
+            if pid == launch.pid and number == 0 and not checked:
+                checked.append(pid)
+                self.launch_ends_and_exits()
+                self.reap(launch)
+            real_kill(pid, number)
 
         options = argparse.Namespace(
             core="main", feature="feat/x", results=None, previous=None, final=False, spec=None, parent=None
         )
-        with mock.patch.object(run_record, "is_gone", side_effect=ended_then_exited):
+        with mock.patch.object(os, "kill", side_effect=launch_ends_before_the_signal_lands):
             recording = run_record.begun(self.repo, options)
+        self.assertEqual(checked, [launch.pid])
         self.assertIsNotNone(recording)
         self.assertEqual([(end["verdict"], end.get("interrupted")) for end in self.ends()], [("green", None)])
         summary = self.summary()
