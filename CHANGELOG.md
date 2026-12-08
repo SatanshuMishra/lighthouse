@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+- `lighthouse verdict` writes `<results>/flaky-failures.json`, naming each flaky acceptance-line check and flaky new-behaviour path that made the verdict failures, and report.md's Verdict section lists them under `Flaky failures:`. The verdict line keeps its keys and values, since it is an owned format the pipeline checks against its own copy.
+- The run summary gains `flaky_failures`, the list that file holds, or null when that file is missing, unreadable or malformed, and the catalogue's readings of the failures verdict name flaky failures beside confirmed ones. A failures verdict whose failures list was empty gave the store no cause.
+- `lighthouse launch` refuses with exit 2 a results folder that holds anything, and claims an absent or empty one by creating `claim.json`, naming its run, before it writes anything else there; a launch refused before its claim writes nothing into the folder. It deleted an earlier launch's files from a reused folder, so a relaunch destroyed another launch's evidence and two runs named one folder. A caller that relaunches into the same folder now gets exit 2 and must give each launch a new folder.
+- A launch stopped by SIGINT, SIGTERM, SIGHUP or SIGQUIT stops its child session, records its run as blocked with `interrupted` naming the signal, writes and prints its blocked line, also to `launch.json` once it has claimed its folder, and exits with 128 plus the signal's number. A signal it inherited as ignored stays ignored. run.start records the launch's `pid` and `pid_started`, and the next launch in the repository closes a run recorded from this version on whose launch process ended without a run end, with `interrupted` set to `gone`; a run recorded before 0.10.0 has no pid and stays open.
+- The test skill and the README say each launch needs a new or empty results folder, and the skill takes a refused launch's reason from the line it printed, never from `launch.json`.
+
 ## 0.9.1
 
 - The vendored copies of h15-pr-fields and h16-pr-render follow what `pull-request render` accepts. h16 refuses a title holding a single quote, a backtick, `;`, `&`, `|`, `<`, `>` or a flag word the create command refuses, so `lighthouse pr` refuses such a `--summary` with exit 2 before it writes `pr-fields.json`, whether or not render is on PATH. When lighthouse composed the body itself, such a title was accepted and then refused when the pull request was opened. h15 no longer refuses a prose value that opens with `Verified:`, `Not verified:`, `Door:` or `Blast radius:`, which render accepts.
