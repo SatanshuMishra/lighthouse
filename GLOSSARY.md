@@ -41,8 +41,15 @@ Not reached, so neither passed nor failed; never counted as passed.
 **Flaky**:
 Failed once and passed on retry, or passed some but not every trial.
 
+**Flaky failure**:
+A flaky acceptance-line check or flaky new-behaviour path, which makes the verdict failures although the verdict line lists it only under flaky; lighthouse verdict names each in flaky-failures.json, the report and the run summary.
+_Avoid_: flaky path, when the suite and neighbours are meant too
+
 **Results folder**:
-The folder one run writes its worktrees, evidence, findings and report into.
+The folder one run writes its worktrees, evidence, findings and report into, new or empty when its launch claims it.
+
+**Claim**:
+The claim.json naming its run that lighthouse launch creates exclusively in an absent or empty results folder before it writes anything there; a folder that holds anything is refused, so each results folder belongs to one launch.
 
 **State folder**:
 lighthouse's per-repository folder outside the repository, ~/.lighthouse/<repository folder>, holding the credentials file and stored answers.
@@ -118,6 +125,12 @@ _Avoid_: retry
 
 **Run summary**:
 The one line per lighthouse:test run in the metrics store holding its verdict, suite, product paths and own spend, replaced whole when written again.
+
+**Interrupted run**:
+A run whose launch stopped before it could record a verdict, recorded as blocked with interrupted naming how: the signal, SIGINT, SIGTERM, SIGHUP or SIGQUIT, for a launch that caught one, or gone for a gone launch.
+
+**Gone launch**:
+A lighthouse launch whose process ended without writing its run end, found by the next launch in the same repository because the pid and start time its run.start recorded no longer name a live process.
 
 **Parent run**:
 The run that started a lighthouse:test run, named as <plugin>/<run id>, such as the pipeline run whose Integration called it; empty when lighthouse runs alone.

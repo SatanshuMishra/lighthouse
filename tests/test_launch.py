@@ -27,12 +27,11 @@ import time
 
 folder = os.path.dirname(os.path.realpath(__file__))
 results = os.path.dirname(os.getcwd())
-earlier_line = os.path.join(results, "launch.json")
-earlier_names = ("verdict.json", "checks.jsonl", "plan.json", "record.json", "findings.json", "findings.draft.json", "child.out", "core-start.pid", "core-start.exit", "feature-start.pid", "feature-start.exit")
-earlier_files = [name for name in earlier_names if os.path.exists(os.path.join(results, name))]
+seen_names = ("claim.json", "launch.json", "verdict.json", "checks.jsonl", "plan.json", "record.json", "findings.json", "findings.draft.json", "child.out")
+seen_files = [name for name in seen_names if os.path.exists(os.path.join(results, name))]
 calls_path = os.path.join(folder, "claude-calls.jsonl")
 with open(calls_path, "a", encoding="utf-8") as calls:
-    calls.write(json.dumps({{"argv": sys.argv[1:], "cwd": os.getcwd(), "pid": os.getpid(), "saw_launch": os.path.exists(earlier_line), "saw_earlier": earlier_files, "bash_ceilings": [os.environ.get("BASH_DEFAULT_TIMEOUT_MS"), os.environ.get("BASH_MAX_TIMEOUT_MS")], "effort": os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"), "unattended": os.environ.get("HARNESS_UNATTENDED")}}) + "\\n")
+    calls.write(json.dumps({{"argv": sys.argv[1:], "cwd": os.getcwd(), "pid": os.getpid(), "saw_at_start": seen_files, "bash_ceilings": [os.environ.get("BASH_DEFAULT_TIMEOUT_MS"), os.environ.get("BASH_MAX_TIMEOUT_MS")], "effort": os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"), "unattended": os.environ.get("HARNESS_UNATTENDED")}}) + "\\n")
 with open(calls_path, encoding="utf-8") as calls:
     index = len([line for line in calls.read().splitlines() if line.strip()]) - 1
 time.sleep(0.5)
@@ -152,22 +151,6 @@ def write_stub(folder, name, text):
     os.chmod(path, 0o755)
 
 
-def seed_earlier_run(results):
-    os.makedirs(results, exist_ok=True)
-    with open(os.path.join(results, "launch.json"), "w", encoding="utf-8") as handle:
-        handle.write(GREEN_LINE + "\n")
-    with open(os.path.join(results, "child.json"), "w", encoding="utf-8") as handle:
-        handle.write("{}\n")
-    for name in ("verdict.json", "plan.json", "record.json", "findings.json", "findings.draft.json", "child.out"):
-        with open(os.path.join(results, name), "w", encoding="utf-8") as handle:
-            handle.write("{}\n")
-    for name in ("core-start.pid", "core-start.exit", "feature-start.pid", "feature-start.exit"):
-        with open(os.path.join(results, name), "w", encoding="utf-8") as handle:
-            handle.write("0\n")
-    with open(os.path.join(results, "checks.jsonl"), "w", encoding="utf-8") as handle:
-        handle.write("{}\n")
-
-
 def last_verdict_object(result):
     found = [line for line in (json_object(text.strip()) for text in result.splitlines()) if line is not None]
     return found[-1] if found else None
@@ -243,15 +226,11 @@ def launch_flags(repo, results):
     return ["--repo", repo, "--core", "main", "--feature", "feat/x", "--results", results]
 
 
-def launch(
-    test, output, exit_code=0, nice=None, earlier=False, claude=CLAUDE_STUB, written=None, marks=(), then=(), caller=None
-):
+def launch(test, output, exit_code=0, nice=None, claude=CLAUDE_STUB, written=None, marks=(), then=(), caller=None):
     repo, _ = scratch.make_repo(test)
     home = scratch.make_home(test)
     store = scratch.temporary_folder(test, "lh-store-")
     results = os.path.join(scratch.temporary_folder(test, "lh-results-"), "results")
-    if earlier:
-        seed_earlier_run(results)
     stubs = stub_folder(test, output, exit_code, written, then)
     write_stub(stubs, "claude", claude)
     for mark in marks:
@@ -417,7 +396,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         call = calls_of(stubs, "claude")[0]
         self.assertIn("--record {}".format(record), call["argv"][1])
-        self.assertEqual(call["saw_earlier"], ["record.json"])
+        self.assertEqual(call["saw_at_start"], ["claim.json", "record.json"])
         with open(os.path.join(results, "record.json"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), '{"criteria": []}\n')
 
@@ -529,33 +508,6 @@ class LaunchTest(unittest.TestCase):
         with open(os.path.join(ran["results"], "launch.json"), encoding="utf-8") as handle:
             self.assertEqual(handle.read().strip(), printed)
 
-    def test_launch_clears_an_earlier_launch_line_before_the_child_starts(self):
-        ran = launch(self, claude_output(RED_LINE), earlier=True, written=RED_LINE)
-        self.assertEqual(ran["code"], 0, ran["stderr"])
-        self.assertFalse(calls_of(ran["stubs"], "claude")[0]["saw_launch"])
-        self.assertEqual(calls_of(ran["stubs"], "claude")[0]["saw_earlier"], [])
-        self.assertEqual(read_json(os.path.join(ran["results"], "launch.json")), json.loads(RED_LINE))
-
-    def test_a_refused_launch_replaces_an_earlier_launch_line_with_a_blocked_one(self):
-        repo, _ = scratch.make_repo(self)
-        plain = scratch.temporary_folder(self, "lh-plain-")
-        stubs = stub_folder(self, claude_output(GREEN_LINE))
-        env = launch_environment(self, scratch.make_home(self), stubs)
-        refusals = {
-            "not a git repository": lambda results: launch_flags(plain, results),
-            "a flag is missing": lambda results: [flag for flag in launch_flags(repo, results) if flag not in ("--core", "main")],
-        }
-        for refusal, flags_for in refusals.items():
-            with self.subTest(refusal=refusal):
-                results = os.path.join(scratch.temporary_folder(self, "lh-results-"), "results")
-                seed_earlier_run(results)
-                code, stdout, stderr = scratch.run_lighthouse(["launch", *flags_for(results)], env)
-                self.assertEqual(code, 2, stderr)
-                self.assertIn("error", json.loads(stdout.strip().splitlines()[-1]))
-                self.assertEqual(read_json(os.path.join(results, "launch.json"))["verdict"], "blocked")
-                self.assertFalse(os.path.exists(os.path.join(results, "child.json")))
-        self.assertEqual(calls_of(stubs, "claude"), [])
-
     def test_a_refused_launch_leaves_a_checkout_it_cannot_judge_untouched(self):
         repo, _ = scratch.make_repo(self)
         user = os.path.join(scratch.temporary_folder(self, "lh-user-"), "checkout")
@@ -616,13 +568,13 @@ class UncreatableStateFolderTest(unittest.TestCase):
         self.results = os.path.join(scratch.temporary_folder(self, "lh-results-"), "results")
         self.env = launch_environment(self, self.home, stub_folder(self, claude_output(GREEN_LINE), written=GREEN_LINE))
 
-    def test_a_refused_launch_with_an_uncreatable_state_folder_still_leaves_a_blocked_line(self):
+    def test_a_refused_launch_with_an_uncreatable_state_folder_writes_nothing_into_its_results_folder(self):
         flags = [flag for flag in launch_flags(self.repo, self.results) if flag not in ("--core", "main")]
         code, stdout, stderr = scratch.run_lighthouse(["launch", *flags], self.env)
         self.assertEqual(code, 2, stderr)
         self.assertNotIn("Traceback", stderr)
         self.assertIn("error", json.loads(stdout.strip().splitlines()[-1]))
-        self.assertEqual(read_json(os.path.join(self.results, "launch.json"))["verdict"], "blocked")
+        self.assertFalse(os.path.exists(self.results))
 
     def test_a_launch_with_an_uncreatable_state_folder_keeps_the_childs_verdict_line(self):
         code, stdout, stderr = scratch.run_lighthouse(["launch", *launch_flags(self.repo, self.results)], self.env)

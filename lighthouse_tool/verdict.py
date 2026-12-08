@@ -10,6 +10,7 @@ FINDINGS = "findings.json"
 RETEST = "retest.json"
 CARRIED_FOLDER = "previous"
 VERDICT = "verdict.json"
+FLAKY_FAILURES = "flaky-failures.json"
 REPORT = "report.md"
 SUITE = "suite.json"
 COMMITS = "commits.json"
@@ -139,6 +140,7 @@ def run(argv: List[str]) -> Tuple[int, Optional[str], Optional[str]]:
         line = checked_line("{} with the verdict line".format(VERDICT), verdict_line(judgement))
         write_text(os.path.join(results, VERDICT), json.dumps(line) + "\n")
         write_text(os.path.join(results, REPORT), report(judgement, line))
+        write_text(os.path.join(results, FLAKY_FAILURES), json.dumps({"flaky_failures": flaky_failures(judgement)}) + "\n")
     except Malformed as malformed:
         return 2, json.dumps({"error": str(malformed), "key": malformed.key}), "lighthouse verdict: {}".format(malformed)
     except Refusal as refusal:
@@ -644,6 +646,10 @@ def blocked_reasons(judgement: Judgement) -> List[str]:
     ]
 
 
+def flaky_failures(judgement: Judgement) -> List[str]:
+    return checks_classified(judgement.checks, FLAKY) + named(judgement.paths, FLAKY, ("new",))
+
+
 def verdict_of(judgement: Judgement) -> str:
     suite = judgement.suite.summary
     if blocked_reasons(judgement):
@@ -654,8 +660,7 @@ def verdict_of(judgement: Judgement) -> str:
         suite["failures"]
         or checks_classified(checks, CONFIRMED_FAILURE)
         or named(paths, CONFIRMED_FAILURE)
-        or checks_classified(checks, FLAKY)
-        or named(paths, FLAKY, ("new",))
+        or flaky_failures(judgement)
     ):
         return "failures"
     if (
@@ -817,7 +822,12 @@ def report(judgement: Judgement, line: Dict[str, Any]) -> str:
     spend = judgement.findings["spend"]
     neighbour_gaps = ["{}: no neighbour path on it was proven".format(entry) for entry in unproven_neighbours(judgement)]
     suite_gap = [] if judgement.suite.problem is None else ["suite: {}".format(judgement.suite.problem)]
-    verdict_lines = ["Verdict: {}".format(line["verdict"]), "", "Failures:"] + bullets(line["failures"])
+    verdict_lines = (
+        ["Verdict: {}".format(line["verdict"]), "", "Failures:"]
+        + bullets(line["failures"])
+        + ["", "Flaky failures:"]
+        + bullets(flaky_failures(judgement))
+    )
     lines = (
         ["# lighthouse report", ""]
         + section("Verdict", verdict_lines)
