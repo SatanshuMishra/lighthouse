@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: active
-Updated: 2026-12-10T14:02:00.233Z
+Updated: 2026-12-10T14:02:17.377Z
 Next ids: c5 D2 R1 S1
 
 ## Goal
@@ -20,9 +20,7 @@ interphase handed off docs/specs/real-claude-tests.md with its decisions, record
 
 ## Next step
 
-Run pipeline setup --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug real-claude-tests --facts ~/.mitosis/lighthouse/real-claude-tests/facts.json, then pipeline drive supervisor, pipeline drive start and one background pipeline drive wait.
-
-Needs: D1.
+The drive entered lead and runs it next.
 
 ## Decisions in force
 
