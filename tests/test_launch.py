@@ -126,11 +126,14 @@ def launch_flags(repo, results):
     return ["--repo", repo, "--core", "main", "--feature", "feat/x", "--results", results]
 
 
-def awake_stand_ins(test):
-    folder = scratch.temporary_folder(test, "lh-awake-")
+def write_awake_stand_ins(folder):
     write_stub(folder, "caffeinate", CAFFEINATE_STUB)
     write_stub(folder, "systemd-inhibit", SYSTEMD_INHIBIT_STUB)
     return folder
+
+
+def awake_stand_ins(test):
+    return write_awake_stand_ins(scratch.temporary_folder(test, "lh-awake-"))
 
 
 def platform_keep_awake():

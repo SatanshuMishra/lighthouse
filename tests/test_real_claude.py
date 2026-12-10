@@ -86,6 +86,31 @@ class RealClaudeSupportTest(unittest.TestCase):
         self.assertIs(record["stdin_null"], True)
         self.assertIn(os.path.basename(working), record["siblings"])
 
+    def test_a_failed_check_on_recorded_calls_never_prints_the_recorded_environment(self):
+        folder = scratch.temporary_folder(self, "lh-wrapper-")
+        wrapper = real_claude.write_wrapper(folder, os.path.join(folder, "absent"))
+        canary = secrets.token_hex(16)
+        subprocess.run(
+            [os.path.join(wrapper, "claude")],
+            cwd=scratch.temporary_folder(self, "lh-working-"),
+            env={**scratch.base_environment(), EXTRA_VARIABLE: canary},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+        )
+        records = real_claude.calls(wrapper)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["env"].get(EXTRA_VARIABLE), canary)
+        checks = {
+            "equal to no calls": lambda: self.assertEqual(records, []),
+            "variable absent": lambda: self.assertNotIn(EXTRA_VARIABLE, records[0]["env"]),
+            "environment equal": lambda: self.assertEqual(records[0]["env"], {}),
+        }
+        for name, check in checks.items():
+            with self.subTest(check=name):
+                with self.assertRaises(AssertionError) as failed:
+                    check()
+                self.assertFalse(canary in str(failed.exception), "the failure message printed the recorded environment")
+
     def test_the_signed_in_environment_answers_from_sonnet_only(self):
         wrapper = real_claude.write_wrapper(scratch.temporary_folder(self, "lh-wrapper-"), real_claude.require_claude())
         env = real_claude.signed_in_environment(wrapper, scratch.temporary_folder(self, "lh-store-"))

@@ -30,6 +30,7 @@ _STATE_FOLDER = ".lighthouse"
 _PROFILE = os.path.join(".lighthouse", "profile.json")
 _POLL_SECONDS = 0.1
 _CALLER_REQUEST = "Reply only OK."
+_CAFFEINATE_IGNORES_THE_CHILD = "caffeinate-ignores-the-child"
 _RESTORED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
 _VERDICT_PROFILE: Dict[str, Any] = {
     "version": 1,
@@ -93,6 +94,15 @@ os.execv(TARGET, [TARGET, *sys.argv[1:]])
 _memo: Dict[str, Any] = {}
 
 
+class RecordedEnvironment(Dict[str, str]):
+    def __repr__(self) -> str:
+        return "<recorded environment of {} variables>".format(len(self))
+
+
+def _with_recorded_environment(record: Dict[str, Any]) -> Dict[str, Any]:
+    return {**record, "env": RecordedEnvironment(record["env"])}
+
+
 class Launch(NamedTuple):
     code: int
     stdout: str
@@ -101,6 +111,11 @@ class Launch(NamedTuple):
     results: str
     store: str
     wrapper: str
+
+
+class Blocked(NamedTuple):
+    launch: Launch
+    stand_ins: str
 
 
 def installed_claude(environ: Mapping[str, str]) -> Optional[str]:
@@ -137,7 +152,7 @@ def calls(folder: str) -> List[Dict[str, Any]]:
         return []
     with open(path, encoding="utf-8") as handle:
         text = handle.read()
-    return [json.loads(line) for line in text.split("\n")[:-1] if line.strip()]
+    return [_with_recorded_environment(json.loads(line)) for line in text.split("\n")[:-1] if line.strip()]
 
 
 def _real_home() -> str:
@@ -324,12 +339,22 @@ def caller_session() -> str:
     return shared("caller_session", _made_caller_session)
 
 
-def _made_blocked_launch() -> Launch:
-    _, env = _signed_in_wrapper_and_store()
-    return run_launch(env, feature_repo(missing_feature=True))
+def _caffeinate_ignoring_the_child() -> str:
+    from tests.test_launch import write_awake_stand_ins
+
+    stand_ins = write_awake_stand_ins(scratch_folder("lh-real-awake-"))
+    open(os.path.join(stand_ins, _CAFFEINATE_IGNORES_THE_CHILD), "w").close()
+    return stand_ins
 
 
-def blocked_launch() -> Launch:
+def _made_blocked_launch() -> Blocked:
+    wrapper, env = _signed_in_wrapper_and_store()
+    stand_ins = _caffeinate_ignoring_the_child()
+    path = os.pathsep.join([wrapper, stand_ins, env["PATH"].split(os.pathsep, 1)[1]])
+    return Blocked(run_launch({**env, "PATH": path}, feature_repo(missing_feature=True)), stand_ins)
+
+
+def blocked_launch() -> Blocked:
     return shared("blocked_launch", _made_blocked_launch)
 
 

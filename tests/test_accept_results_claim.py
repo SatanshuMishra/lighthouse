@@ -58,16 +58,6 @@ class ResultsClaimTest(unittest.TestCase):
         code, printed, _ = launch.run(["launch", *flags])
         return code, json.loads(printed)
 
-    def earlier_launch(self, installed: str) -> real_claude.Launch:
-        wrapper = real_claude.write_wrapper(scratch.temporary_folder(self, "lh-claim-earlier-wrapper-"), installed)
-        env = real_claude.signed_out_environment(
-            wrapper, scratch.temporary_folder(self, "lh-claim-earlier-store-"), scratch.make_home(self)
-        )
-        earlier = real_claude.run_launch(env, real_claude.feature_repo())
-        self.assertEqual(earlier.code, 0, earlier.stdout + earlier.stderr)
-        self.assertGreater(len(real_claude.calls(wrapper)), 0)
-        return earlier
-
     def basic_flags(self, folder: str) -> List[str]:
         return ["--repo", self.repo, "--core", "main", "--feature", "feat/x", "--results", folder]
 
@@ -97,9 +87,11 @@ class ResultsClaimTest(unittest.TestCase):
         self.assertEqual(len(real_claude.calls(self.wrapper)), 0)
 
     def test_a_launch_refuses_a_folder_an_earlier_launch_used(self):
-        installed = real_claude.require_claude(self.outside)
-        folder = self.earlier_launch(installed).results
-        self.assertIn("claim.json", os.listdir(folder))
+        folder = scratch.temporary_folder(self, "lh-claim-used-")
+        write_text(os.path.join(folder, "claim.json"), json.dumps({"run": OTHER_RUN}) + "\n")
+        write_text(os.path.join(folder, "launch.json"), json.dumps({"verdict": "green"}) + "\n")
+        write_text(os.path.join(folder, "child.json"), "{}\n")
+        write_text(os.path.join(folder, "verdict.json"), json.dumps({"verdict": "green"}) + "\n")
         before = folder_bytes(folder)
         code, line = self.launched(self.every_flag(folder))
         self.assert_not_empty_refusal(code, line, folder)

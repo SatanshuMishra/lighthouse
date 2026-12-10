@@ -256,6 +256,45 @@ class RefusedRunRecordTest(unittest.TestCase):
                     self.assertIn("--previous", latest["reason"])
                     self.assertIsNone(latest["child_exit"])
 
+    def test_caller_transcript_missing_gives_null(self):
+        setup = refusing(self)
+        repo, _ = scratch.make_repo(self)
+        code, _, stderr = refused_launch(setup, inside_flags(repo), {metrics_writer.SESSION_VARIABLE: MISSING_SESSION})
+        self.assertEqual(code, 2, stderr)
+        summary = only_summary(self, setup.store)
+        self.assertEqual(summary["session"], MISSING_SESSION)
+        self.assertIsNone(summary["caller"])
+        self.assertIsNone(summary["usd"])
+        self.assertTrue(TYPE_CHECKS["integer"](summary["messages"]), summary["messages"])
+        self.assertEqual(real_claude.calls(setup.wrapper), [])
+
+    def test_launch_prunes_old_runs(self):
+        setup = refusing(self)
+        repo, _ = scratch.make_repo(self)
+        name = os.path.basename(repo)
+        environ = {"HOME": setup.home, "PLUGIN_METRICS_DIR": setup.store}
+        starts = [datetime.datetime(2026, 10, 1, 0, minute // 60, minute % 60, tzinfo=datetime.timezone.utc) for minute in range(100)]
+        earlier = [metrics_writer.run_id("feat-x", start) for start in starts]
+        for run, start in zip(earlier, starts):
+            self.assertIsNone(metrics_writer.append_event("lighthouse", "0.3.0", name, run, "run.start", {}, environ=environ, now=start))
+        other = metrics_writer.run_id("feat-y", starts[0])
+        self.assertIsNone(
+            metrics_writer.append_event("lighthouse", "0.3.0", "other-repo", other, "run.start", {}, environ=environ, now=starts[0])
+        )
+        other_path = os.path.join(store_folder(setup.store, "event", "other-repo"), other + ".jsonl")
+        other_bytes = read_bytes(other_path)
+        code, _, stderr = refused_launch(setup, inside_flags(repo))
+        self.assertEqual(code, 2, stderr)
+        remaining = files_in(store_folder(setup.store, "event", name))
+        self.assertNotIn(earlier[0] + ".jsonl", remaining)
+        self.assertEqual(len(remaining), 100)
+        written = files_in(store_folder(setup.store, "summary", name))
+        self.assertEqual(len(written), 1)
+        self.assertIn(written[0][: -len(".json")] + ".jsonl", remaining)
+        self.assertNotIn(written[0][: -len(".json")], earlier)
+        self.assertEqual(read_bytes(other_path), other_bytes)
+        self.assertEqual(real_claude.calls(setup.wrapper), [])
+
     def test_session_id_outside_the_projects_folder_is_not_read(self):
         home = scratch.make_home(self)
         projects = os.path.join(home, ".claude", "projects", "-caller-project")
@@ -280,16 +319,6 @@ class SignedOutRunRecordTest(unittest.TestCase):
         self.assertEqual(summary["verdict"], "blocked")
         for key in ("core_commit", "feature_commit", "build", "suite", "paths"):
             self.assertIsNone(summary[key], key)
-
-    def test_caller_transcript_missing_gives_null(self):
-        real_claude.require_claude()
-        launch = shared_signed_out_launch()
-        self.assertEqual(launch.code, 0, launch.stderr)
-        summary = only_summary(self, launch.store)
-        self.assertEqual(summary["session"], MISSING_SESSION)
-        self.assertIsNone(summary["caller"])
-        self.assertIsNone(summary["usd"])
-        self.assertTrue(TYPE_CHECKS["integer"](summary["messages"]), summary["messages"])
 
     def test_records_written_before_launch_json(self):
         real_claude.require_claude()
@@ -354,33 +383,6 @@ class SignedOutRunRecordTest(unittest.TestCase):
         self.assertEqual(read_json(os.path.join(launch.results, "launch.json")), line)
         self.assertTrue(os.path.isfile(os.path.join(launch.results, "child.json")))
         self.assertIn("metrics not written: ", launch.stderr)
-
-    def test_launch_prunes_old_runs(self):
-        real_claude.require_claude()
-        repo = real_claude.feature_repo()
-        name = os.path.basename(repo)
-        store = real_claude.scratch_folder("lh-real-store-")
-        environ = {"HOME": scratch.make_home(self), "PLUGIN_METRICS_DIR": store}
-        starts = [datetime.datetime(2026, 10, 1, 0, minute // 60, minute % 60, tzinfo=datetime.timezone.utc) for minute in range(100)]
-        earlier = [metrics_writer.run_id("feat-x", start) for start in starts]
-        for run, start in zip(earlier, starts):
-            self.assertIsNone(metrics_writer.append_event("lighthouse", "0.3.0", name, run, "run.start", {}, environ=environ, now=start))
-        other = metrics_writer.run_id("feat-y", starts[0])
-        self.assertIsNone(
-            metrics_writer.append_event("lighthouse", "0.3.0", "other-repo", other, "run.start", {}, environ=environ, now=starts[0])
-        )
-        other_path = os.path.join(store_folder(store, "event", "other-repo"), other + ".jsonl")
-        other_bytes = read_bytes(other_path)
-        launch = signed_out_launch(store=store, repo=repo)
-        self.assertEqual(launch.code, 0, launch.stderr)
-        remaining = files_in(store_folder(store, "event", name))
-        self.assertNotIn(earlier[0] + ".jsonl", remaining)
-        self.assertEqual(len(remaining), 100)
-        written = files_in(store_folder(store, "summary", name))
-        self.assertEqual(len(written), 1)
-        self.assertIn(written[0][: -len(".json")] + ".jsonl", remaining)
-        self.assertNotIn(written[0][: -len(".json")], earlier)
-        self.assertEqual(read_bytes(other_path), other_bytes)
 
 
 class SignedInRunRecordTest(unittest.TestCase):
@@ -479,7 +481,7 @@ class SignedInRunRecordTest(unittest.TestCase):
 
     def test_blocked_child_records_reason(self):
         real_claude.require_claude()
-        launch = real_claude.blocked_launch()
+        launch = real_claude.blocked_launch().launch
         self.assertEqual(launch.code, 0, launch.stderr)
         line = last_json(launch.stdout)
         self.assertEqual(referee_form_errors(H13, "blocked", line), ())

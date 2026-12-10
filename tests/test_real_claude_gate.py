@@ -76,6 +76,9 @@ CREATING_CALLS = frozenset(
     }
 )
 READING_MODES = frozenset("rbt")
+SUPPORT_NAME = "real_claude"
+SCENARIO_REPOSITORY = "feature_repo"
+BLOCKED_FLAG = "missing_feature"
 
 
 def _names_the_program(node: ast.AST, tainted: FrozenSet[str]) -> bool:
@@ -149,6 +152,24 @@ def programs_created(path: str) -> List[str]:
     return created + scripts
 
 
+def _builds_the_blocked_repository(call: ast.Call) -> bool:
+    flags = [keyword.value for keyword in call.keywords if keyword.arg == BLOCKED_FLAG] + call.args[:1]
+    receiver = call.func.value if isinstance(call.func, ast.Attribute) else None
+    from_support = isinstance(receiver, ast.Name) and receiver.id == SUPPORT_NAME
+    return from_support and _called_name(call) == SCENARIO_REPOSITORY and any(
+        not (isinstance(flag, ast.Constant) and not flag.value) for flag in flags
+    )
+
+
+def blocked_scenarios_built(path: str) -> List[str]:
+    relative = os.path.relpath(path, scratch.ROOT)
+    return [
+        "{}:{} builds the blocked scenario outside real_claude.blocked_launch".format(relative, node.lineno)
+        for node in ast.walk(_source_tree(path))
+        if isinstance(node, ast.Call) and _builds_the_blocked_repository(node)
+    ]
+
+
 def test_modules() -> List[str]:
     return sorted(
         path
@@ -201,6 +222,14 @@ class RealClaudeGateTest(unittest.TestCase):
         self.assertIn(os.path.join(TESTS, "test_launch.py"), modules)
 
         found = [finding for module in modules for finding in programs_created(module)]
+
+        self.assertEqual(found, [])
+
+    def test_no_test_module_launches_the_blocked_scenario_outside_its_memo(self):
+        modules = test_modules()
+        self.assertIn(os.path.join(TESTS, "test_launch_real.py"), modules)
+
+        found = [finding for module in modules for finding in blocked_scenarios_built(module)]
 
         self.assertEqual(found, [])
 

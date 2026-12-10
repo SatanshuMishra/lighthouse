@@ -12,7 +12,7 @@ from lighthouse_tool import launch as launch_tool
 from lighthouse_tool import noninteractive
 from tests import real_claude, scratch
 from tests.accept_support import H13, json_lines, read_bytes, read_json, referee_errors, referee_form_errors
-from tests.test_launch import awake_stand_ins, calls_of
+from tests.test_launch import calls_of
 
 ROOT = scratch.ROOT
 ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000
@@ -304,17 +304,9 @@ class UncreatableStateFolderLaunchTest(unittest.TestCase):
 
 class SignedInBlockedLaunchTest(unittest.TestCase):
     def test_a_real_blocked_reply_is_printed_and_recorded(self):
-        wrapper = real_claude.write_wrapper(scratch.temporary_folder(self, "lh-wrapper-"), real_claude.require_claude())
-        store = scratch.temporary_folder(self, "lh-store-")
-        stand_ins = awake_stand_ins(self)
-        open(os.path.join(stand_ins, "caffeinate-ignores-the-child"), "w").close()
-        env = real_claude.signed_in_environment(wrapper, store)
-        first, rest = env["PATH"].split(os.pathsep, 1)
-        launch = real_claude.run_launch(
-            {**env, "PATH": os.pathsep.join([first, stand_ins, rest])}, real_claude.feature_repo(missing_feature=True)
-        )
+        launch, stand_ins = real_claude.blocked_launch()
         self.assertEqual(launch.code, 0, launch.stderr)
-        records = real_claude.calls(wrapper)
+        records = real_claude.calls(launch.wrapper)
         self.assertIn(len(records), (1, 2))
         if len(records) == 2:
             self.assertIn("--resume", records[1]["argv"])
@@ -348,7 +340,7 @@ class SignedInBlockedLaunchTest(unittest.TestCase):
         ]
         self.assertEqual(limits, [])
         self.assertNotIn("time limit", launch.stdout + launch.stderr)
-        summaries = store_lines(store, "summary")
+        summaries = store_lines(launch.store, "summary")
         self.assertEqual(len(summaries), 1)
         self.assertEqual((summaries[0]["verdict"], summaries[0]["reason"]), (line["verdict"], line["reason"]))
 
