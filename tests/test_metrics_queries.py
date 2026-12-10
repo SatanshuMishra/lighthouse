@@ -6,9 +6,8 @@ import re
 import subprocess
 import unittest
 
+from lighthouse_tool import metrics_writer
 from tests import scratch
-from tests.test_launch import GREEN_LINE, claude_output
-from tests.test_run_record import Launched, green_plan, marked_child
 
 DUCKDB_URL = "https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-amd64.tar.gz"
 QUERY_COLUMNS = {
@@ -58,6 +57,71 @@ IMPORTED_SUMMARY = {
     "imported": True,
 }
 
+TOKENS = {"input": 0, "cache_write_5m": 0, "cache_write_1h": 0, "cache_read": 0, "output": 1000}
+SPENT_RUN = {
+    **IMPORTED_SUMMARY,
+    "started": "2026-10-16T10:00:00Z",
+    "ended": "2026-10-16T10:05:00Z",
+    "run_seconds": 300,
+    "verdict": "failures",
+    "core": "main",
+    "feature": "feat/x",
+    "retest": False,
+    "final": False,
+    "spec": False,
+    "failures": 1,
+    "build": {"result": "ok", "reason": None},
+    "suite": {
+        "result": "passed",
+        "reason": None,
+        "failures": 0,
+        "pre_existing": 0,
+        "flaky": 0,
+        "core": {"prepare_seconds": 0.0, "suite_seconds": 0.0, "rerun_seconds": None, "reused": True},
+        "feature": {"prepare_seconds": 30.0, "suite_seconds": 150.0, "rerun_seconds": None, "reused": False},
+    },
+    "paths": [
+        {"name": "opens the report", "kind": "new", "status": "passed", "check": "drive", "retry": None, "carried": True},
+        {"name": "exports a csv", "kind": "neighbour", "status": "failed", "check": "direct", "retry": "failed", "carried": False},
+    ],
+    "usd": 0.025,
+    "price_date": "2026-10-24",
+    "tokens": {**TOKENS, "output": 1500},
+    "messages": 2,
+    "models": [{"model": "claude-sonnet-5-5", "tokens": {**TOKENS, "output": 1500}, "usd": 0.025}],
+    "unpriced": [],
+    "steps": [{"step": "suite", "build": None, "elapsed_seconds": 12.0, "usd": 0.02, "tokens": TOKENS}],
+    "drives": [{"path": "opens the report", "build": "feature", "elapsed_seconds": 6.0, "usd": 0.005, "tokens": {**TOKENS, "output": 500}}],
+    "shared": {"usd": 0.0, "tokens": {**TOKENS, "output": 0}},
+    "caller": {"usd": 0.0, "tokens": {**TOKENS, "output": 0}, "messages": 0},
+    "child_exit": 0,
+    "child_session": "child-session-1",
+    "results": "/results/two",
+    "spend_scope": "own",
+    "imported": False,
+}
+BLOCKED_RUN = {
+    **SPENT_RUN,
+    "started": "2026-10-16T11:00:00Z",
+    "ended": "2026-10-16T11:01:00Z",
+    "run_seconds": 60,
+    "verdict": "blocked",
+    "reason": "the results folder is inside the repository",
+    "failures": None,
+    "build": None,
+    "suite": None,
+    "paths": None,
+    "steps": None,
+    "drives": None,
+    "child_exit": None,
+    "child_session": None,
+    "results": "/results/three",
+}
+WRITTEN_RUNS = (
+    ("feat-x", datetime.datetime(2026, 10, 16, 10, 0, 0, tzinfo=datetime.timezone.utc), SPENT_RUN),
+    ("feat-y", datetime.datetime(2026, 10, 16, 11, 0, 0, tzinfo=datetime.timezone.utc), BLOCKED_RUN),
+)
+
 
 def skill_blocks():
     return re.findall(r"```sql\n(.*?)```", scratch.read_text(scratch.skill_path("metrics")), re.DOTALL)
@@ -100,22 +164,20 @@ def duckdb(test, root, sql):
     return completed.returncode, rows, completed.stderr
 
 
-def launched_store(test):
+def written_store(test):
     store = scratch.temporary_folder(test, "lh-store-")
-    home = scratch.make_home(test)
-    results = os.path.join(scratch.temporary_folder(test, "lh-results-"), "results")
-    plan = {**green_plan(home, "s-green"), "child": marked_child(results), "output": claude_output(GREEN_LINE)}
-    green = Launched(test, plan, home=home, results=results, env={"CLAUDE_CODE_SESSION_ID": "s-green"}, store=store)
-    test.assertEqual(green.code, 0, green.stderr)
-    repo, _ = scratch.make_repo(test)
-    refused = Launched(test, {"output": claude_output(GREEN_LINE)}, repo=repo, results=os.path.join(repo, "results"), store=store)
-    test.assertEqual(refused.code, 2, refused.stderr)
+    environ = {"HOME": scratch.make_home(test), "PLUGIN_METRICS_DIR": store}
+    for name, start, fields in WRITTEN_RUNS:
+        run = metrics_writer.run_id(name, start)
+        end = start + datetime.timedelta(seconds=fields["run_seconds"])
+        ended = {"verdict": fields["verdict"], "child_exit": fields["child_exit"], "run_seconds": fields["run_seconds"], "interrupted": None}
+        test.assertIsNone(metrics_writer.append_event("lighthouse", "0.3.0", "work", run, "run.start", {"feature": name}, environ=environ, now=start))
+        test.assertIsNone(metrics_writer.append_event("lighthouse", "0.3.0", "work", run, "run.end", ended, environ=environ, now=end))
+        test.assertIsNone(metrics_writer.write_summary("lighthouse", "0.3.0", "work", run, fields, environ=environ, now=end))
     return store
 
 
 def written_summary(test, store, plugin, fields):
-    from lighthouse_tool import metrics_writer
-
     start = datetime.datetime(2026, 9, 1, 10, 0, 0, tzinfo=datetime.timezone.utc)
     environ = {"HOME": scratch.make_home(test), "PLUGIN_METRICS_DIR": store}
     run = metrics_writer.run_id("feat-x", start)
@@ -124,7 +186,7 @@ def written_summary(test, store, plugin, fields):
 
 class MetricsQueriesTest(unittest.TestCase):
     def test_named_queries_run(self):
-        store = launched_store(self)
+        store = written_store(self)
         queries = named_queries()
         self.assertEqual(sorted(queries), sorted(QUERY_COLUMNS))
         for name, columns in QUERY_COLUMNS.items():
@@ -136,7 +198,7 @@ class MetricsQueriesTest(unittest.TestCase):
                     self.assertEqual([column for column in columns if column not in row], [], row)
 
     def test_queries_count_only_lighthouse(self):
-        store = launched_store(self)
+        store = written_store(self)
         written_summary(self, store, "pipeline", {"started": "2026-09-01T10:00:00Z", "verdict": "green", "reason": None})
         code, rows, stderr = duckdb(self, store, named_queries()["verdicts"])
         self.assertEqual(code, 0, stderr)

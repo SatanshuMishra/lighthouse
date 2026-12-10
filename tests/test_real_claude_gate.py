@@ -74,6 +74,13 @@ class RealClaudeGateTest(unittest.TestCase):
 
         self.assertEqual(found, [])
 
+    def test_run_record_tests_start_no_scripted_claude(self):
+        modules = [os.path.join(TESTS, "test_run_record.py"), os.path.join(TESTS, "test_metrics_queries.py")]
+
+        found = [finding for module in modules for finding in scripted_claudes(module)]
+
+        self.assertEqual(found, [])
+
 
 if __name__ == "__main__":
     unittest.main()
