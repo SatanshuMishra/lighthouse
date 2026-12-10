@@ -1,6 +1,6 @@
 # hr-lighthouse-executor: Run 4 of the harness-redesign program: lighthouse executes locked K1 lines and computes its verdict from K3 results
-Status: parked
-Updated: 2026-10-28T20:35:09.449Z
+Status: done
+Updated: 2026-12-10T13:11:34.505Z
 Next ids: c7 D3 R4 S1
 
 ## Goal
