@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: parked
-Updated: 2026-12-10T18:00:43.489Z
+Updated: 2026-12-10T18:29:41.161Z
 Next ids: c5 D6 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off docs/specs/real-claude-tests.md with its decisions, record
 
 ## Next step
 
-The drive entered awaiting-merge: pull requests are ready to merge: Locked tests/test_trial_real.py:155 reads the installed-plugin record before its CI skip check (require_claude), so on CI it fails with file-not-found; only reordering that locked file, not repairable here, fixes it.; it resumes on pipeline drive event --name merged.
+The drive entered post-merge and runs it next.
 
 ## Decisions in force
 
