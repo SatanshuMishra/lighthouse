@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: active
-Updated: 2026-12-10T13:11:40.838Z
+Updated: 2026-12-10T13:14:41.328Z
 Next ids: c5 D1 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ Not started.
 
 ## Next step
 
-Run the full-lane pipeline: lighthouse readiness, then interphase with the owner-waived interview citing J6 and R1 to R7, then pipeline setup and the drive.
+Finish interphase grounding (Phase 3) on the stubbed test files, then design seams, criteria and Steps in docs/specs/real-claude-tests.record.json.
 
 ## Decisions in force
 
