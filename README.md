@@ -166,3 +166,5 @@ python3 -m unittest discover tests
 ```
 
 The end-to-end tests in `tests/test_e2e_*.py` run full `claude -p` sessions and run only when `LIGHTHOUSE_E2E=1` is set; CI never runs them.
+
+Tests that start claude run the installed Claude Code CLI, signed in on this Mac. They skip when CI is set and fail when claude is missing. Run them before each release with python3 -m unittest discover tests.

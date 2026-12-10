@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+- lighthouse's tests that start claude now run the installed Claude Code CLI on this Mac. They fail there when claude is missing and skip when CI is set.
+- `lighthouse launch` no longer warns about a cost it cannot read, and `child.json` loses its `unpriced` key.
+- README.md's Tests section states the release gate.
+
 ## 0.10.0
 
 - `lighthouse verdict` writes `<results>/flaky-failures.json`, naming each flaky acceptance-line check and flaky new-behaviour path that made the verdict failures, and report.md's Verdict section lists them under `Flaky failures:`. The verdict line keeps its keys and values, since it is an owned format the pipeline checks against its own copy.

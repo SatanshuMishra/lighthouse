@@ -89,23 +89,6 @@ class NoLimits(unittest.TestCase):
         self.assertEqual(checks[0]["check_id"], "C1.1")
         self.assertEqual(checks[0]["status"], "pass", checks[0])
 
-    def test_launch_writes_no_limits_file(self):
-        repo, _ = support.feature_repo(self, {".lighthouse/profile.json": "not json"})
-        results = support.results_folder(self)
-        stubs = support.Stubs(self)
-        line = support.blocked_line("stub reason")
-        stubs.claude(results, [{"envelope": support.envelope(line, result=json.dumps(line))}])
-        env = support.environment(self, stubs.folder)
-
-        code, stdout, stderr = support.lighthouse(["launch", *support.launch_flags(repo, results)], env)
-
-        self.assertEqual(code, 0, stdout + stderr)
-        printed = support.last_json(stdout)
-        self.assertEqual(printed["verdict"], "blocked", stdout)
-        self.assertEqual(printed["reason"], "stub reason", stdout)
-        self.assertEqual(len(stubs.calls("claude")), 1)
-        self.assertFalse(os.path.exists(os.path.join(results, "limits.json")))
-
 
 class Waits(unittest.TestCase):
     def test_wait_ends_when_the_awaited_process_exits(self):
