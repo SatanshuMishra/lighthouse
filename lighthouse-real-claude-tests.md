@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: active
-Updated: 2026-12-10T14:01:51.449Z
+Updated: 2026-12-10T14:02:00.233Z
 Next ids: c5 D2 R1 S1
 
 ## Goal
@@ -16,11 +16,13 @@ No lighthouse test stands in a fake claude (intent J6): the CLAUDE_STUB in tests
 
 ## Where things stand
 
-Not started.
+interphase handed off docs/specs/real-claude-tests.md with its decisions, record and items: 7 Steps, 32 locked rows across tests/test_real_claude.py, tests/test_real_claude_gate.py, tests/test_launch_real.py and tests/test_trial_real.py. GLOSSARY.md gained Real-Claude test and Recording wrapper; docs/adr/0019 records the decision. Run home ~/.mitosis/lighthouse/real-claude-tests holds facts.json.
 
 ## Next step
 
-Finish interphase grounding (Phase 3) on the stubbed test files, then design seams, criteria and Steps in docs/specs/real-claude-tests.record.json.
+Run pipeline setup --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug real-claude-tests --facts ~/.mitosis/lighthouse/real-claude-tests/facts.json, then pipeline drive supervisor, pipeline drive start and one background pipeline drive wait.
+
+Needs: D1.
 
 ## Decisions in force
 
