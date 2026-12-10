@@ -2,6 +2,7 @@ import ast
 import glob
 import os
 import unittest
+from typing import FrozenSet, Optional
 from typing import List
 
 from tests import scratch
@@ -60,6 +61,108 @@ def scripted_claudes(path: str) -> List[str]:
     return calls + scripts
 
 
+README = os.path.join(scratch.ROOT, "README.md")
+TESTS_HEADING = "## Tests"
+RELEASE_GATE = (
+    "Tests that start claude run the installed Claude Code CLI, signed in on this Mac.",
+    "They skip when CI is set and fail when claude is missing.",
+    "Run them before each release with python3 -m unittest discover tests.",
+)
+SUPPORT_MODULES = ("real_claude.py", "test_real_claude_gate.py")
+CREATING_CALLS = frozenset(
+    {
+        "open", "symlink", "link", "copy", "copy2", "copyfile", "copytree", "move", "rename", "replace",
+        "write_text", "write_bytes", "symlink_to", "hardlink_to", "touch",
+    }
+)
+READING_MODES = frozenset("rbt")
+
+
+def _names_the_program(node: ast.AST, tainted: FrozenSet[str]) -> bool:
+    return any(
+        _is_program_name(inner) or (isinstance(inner, ast.Name) and inner.id in tainted) for inner in ast.walk(node)
+    )
+
+
+def _program_bound_names(tree: ast.Module) -> FrozenSet[str]:
+    bindings = [
+        (name, statement.value)
+        for statement in ast.walk(tree)
+        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None
+        for name in _assigned_names(statement)
+    ]
+    tainted: FrozenSet[str] = frozenset()
+    while True:
+        grown = frozenset(name for name, value in bindings if _names_the_program(value, tainted))
+        if grown == tainted:
+            return tainted
+        tainted = grown
+
+
+def _called_name(call: ast.Call) -> str:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return ""
+
+
+def _open_mode(call: ast.Call) -> Optional[ast.AST]:
+    given = [keyword.value for keyword in call.keywords if keyword.arg in ("mode", "flags")]
+    return given[0] if given else (call.args[1] if len(call.args) > 1 else None)
+
+
+def _only_reads(call: ast.Call) -> bool:
+    if _called_name(call) != "open":
+        return False
+    mode = _open_mode(call)
+    if mode is None:
+        return True
+    return isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) <= READING_MODES
+
+
+def _creation_parts(call: ast.Call) -> List[ast.AST]:
+    receiver = [call.func.value] if isinstance(call.func, ast.Attribute) else []
+    return [*receiver, *call.args, *(keyword.value for keyword in call.keywords)]
+
+
+def _calls_creating_the_program(tree: ast.Module) -> List[int]:
+    tainted = _program_bound_names(tree)
+    return sorted(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and _called_name(node) in CREATING_CALLS
+        and not _only_reads(node)
+        and any(_names_the_program(part, tainted) for part in _creation_parts(node))
+    )
+
+
+def programs_created(path: str) -> List[str]:
+    tree = _source_tree(path)
+    relative = os.path.relpath(path, scratch.ROOT)
+    created = [
+        "{}:{} creates a file or link named {}".format(relative, line, PROGRAM)
+        for line in _calls_creating_the_program(tree)
+    ]
+    scripts = ["{}:{} holds a module-level claude script".format(relative, line) for line in _module_scripts_standing_in(tree)]
+    return created + scripts
+
+
+def test_modules() -> List[str]:
+    return sorted(
+        path
+        for path in glob.glob(os.path.join(TESTS, "**", "*.py"), recursive=True)
+        if os.path.relpath(path, TESTS) not in SUPPORT_MODULES
+    )
+
+
+def tests_section(text: str) -> str:
+    start = text.index("\n" + TESTS_HEADING + "\n")
+    following = text.find("\n## ", start + 1)
+    return text[start:] if following == -1 else text[start:following]
+
+
 class RealClaudeGateTest(unittest.TestCase):
     def test_accept_tests_start_no_scripted_claude(self):
         modules = [os.path.join(TESTS, "accept_support.py"), *sorted(glob.glob(os.path.join(TESTS, "test_accept_*.py")))]
@@ -87,6 +190,26 @@ class RealClaudeGateTest(unittest.TestCase):
         found = [finding for module in modules for finding in scripted_claudes(module)]
 
         self.assertEqual(found, [])
+
+    def test_harness_tests_start_no_scripted_claude(self):
+        found = scripted_claudes(os.path.join(TESTS, "test_e2e_harness_spend.py"))
+
+        self.assertEqual(found, [])
+
+    def test_no_test_module_starts_a_scripted_claude(self):
+        modules = test_modules()
+        self.assertIn(os.path.join(TESTS, "test_launch.py"), modules)
+
+        found = [finding for module in modules for finding in programs_created(module)]
+
+        self.assertEqual(found, [])
+
+    def test_readme_states_the_real_claude_release_gate(self):
+        section = " ".join(tests_section(scratch.read_text(README)).split())
+
+        missing = [sentence for sentence in RELEASE_GATE if sentence not in section]
+
+        self.assertEqual(missing, [])
 
 
 if __name__ == "__main__":
