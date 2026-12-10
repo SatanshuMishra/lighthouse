@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
-Status: active
-Updated: 2026-12-10T14:14:53.991Z
+Status: parked
+Updated: 2026-12-10T14:15:04.870Z
 Next ids: c5 D4 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off docs/specs/real-claude-tests.md with its decisions, record
 
 ## Next step
 
-The drive parked at lead for the owner: Every commit in this run must be signed with the passphrase-protected SSH key ~/.ssh/id_ed25519, and no SSH agent holding it is reachable from the unattended session, so Lane 0's commit failed and every later commit would fail the same way. Turning off signing would override the owner's global git policy and push unsigned commits, which is the owner's decision. Resume at the build state after loading the key into an agent the drive inherits (ssh-add) or after deciding on unsigned run commits; Lane 0's written tests remain untracked in the real-claude tree.; it resumes on pipeline drive event --name resume.
+Owner: load ~/.ssh/id_ed25519 into an SSH agent the drive inherits (ssh-add), or decide on unsigned run commits, then run pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug real-claude-tests --name resume and one background pipeline drive wait. The drive parked at lead because Lane 0's commit could not be signed; its written tests remain untracked in the real-claude tree.
 
 ## Decisions in force
 
