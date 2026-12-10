@@ -152,6 +152,7 @@ def report_of(stdout: str) -> Dict[str, Any]:
 
 class RealTrialTest(unittest.TestCase):
     def test_a_real_trial_runs_each_session_on_the_build(self):
+        real_claude.require_claude()
         cached = installed_lighthouse_folder()
         self.assertTrue(trial.inside(cache_folder(), cached), cached)
         ran = RealTrial(self, path_first=(cached,))
