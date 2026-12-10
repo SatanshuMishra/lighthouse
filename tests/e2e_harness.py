@@ -193,6 +193,10 @@ def session_command(plugin: str, prompt: Optional[str] = None, seed_id: Optional
     ]
 
 
+def first_on_path(env: Dict[str, str], folder: Optional[str]) -> Dict[str, str]:
+    return {**env, "PATH": os.pathsep.join([folder, env.get("PATH", os.defpath)])} if folder else env
+
+
 def run_session(command: List[str], cwd: str, env: Dict[str, str], stdin_text: Optional[str]) -> Dict[str, Any]:
     feed = {"input": stdin_text} if stdin_text is not None else {"stdin": subprocess.DEVNULL}
     completed = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, **feed)
@@ -346,7 +350,12 @@ def seed_session_id(seed: Dict[str, Any]) -> str:
 
 
 def measured_case(
-    test: unittest.TestCase, case: Tuple[str, str, int], plugin: str, caller: str, seed_id: str
+    test: unittest.TestCase,
+    case: Tuple[str, str, int],
+    plugin: str,
+    caller: str,
+    seed_id: str,
+    wrapper: Optional[str] = None,
 ) -> Dict[str, Any]:
     fid, variant, run = case
     fixture = load(fid)
@@ -355,7 +364,7 @@ def measured_case(
     results = scratch.temporary_folder(test, "lh-e2e-results-")
     before = checkout_state(repo)
     prompt = PROMPT.format(repo=repo, core=built["core"], feature=built["feature"], results=results)
-    session = run_session(session_command(plugin, prompt, seed_id), caller, built["env"], None)
+    session = run_session(session_command(plugin, prompt, seed_id), caller, first_on_path(built["env"], wrapper), None)
     return {
         **case_record(fid, variant, run, fixture, session["output"], results),
         "exit": session["exit"],
@@ -369,13 +378,17 @@ def measured_case(
 
 
 def measured_pass(
-    test: unittest.TestCase, cases: Sequence[Tuple[str, str, int]], plugin_dir: Optional[str] = None
+    test: unittest.TestCase,
+    cases: Sequence[Tuple[str, str, int]],
+    plugin_dir: Optional[str] = None,
+    wrapper: Optional[str] = None,
 ) -> Dict[str, Any]:
     plugin = plugin_folder(plugin_dir)
     caller = scratch.temporary_folder(test, "lh-e2e-caller-")
-    seed = run_session(session_command(plugin), caller, scratch.environment(os.path.expanduser("~")), seed_text())
+    seed_env = first_on_path(scratch.environment(os.path.expanduser("~")), wrapper)
+    seed = run_session(session_command(plugin), caller, seed_env, seed_text())
     seed_id = seed_session_id(seed)
-    records = [measured_case(test, case, plugin, caller, seed_id) for case in cases]
+    records = [measured_case(test, case, plugin, caller, seed_id, wrapper) for case in cases]
     return {**scored_pass(seed["output"], records), "caller": caller}
 
 

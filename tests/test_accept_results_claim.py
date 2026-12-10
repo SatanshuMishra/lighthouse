@@ -1,27 +1,31 @@
 import json
 import os
-import sys
 import unittest
 from typing import Any, Dict, List, Sequence
 from unittest import mock
 
 from lighthouse_tool import launch, results
 from lighthouse_tool.repo import Refusal
-from tests import scratch
-from tests.accept_support import H13, read_bytes, read_json, referee_form_errors, write_program, write_text
+from tests import real_claude, scratch
+from tests.accept_support import H13, read_bytes, read_json, referee_form_errors, write_text
 
 RUN = "feat-x.20261208T000000Z"
 OTHER_RUN = "feat-y.20261208T000000Z"
-CLAUDE_MARKER = "claude-started"
-CLAUDE_STUB = """#!{python}
-import os
-import sys
-open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "claude-started"), "w").close()
-"""
 
 
 def folder_bytes(path: str) -> Dict[str, bytes]:
-    return {name: read_bytes(os.path.join(path, name)) for name in sorted(os.listdir(path))}
+    files = (
+        os.path.relpath(os.path.join(directory, name), path)
+        for directory, _, names in os.walk(path)
+        for name in names
+    )
+    return {name: read_bytes(os.path.join(path, name)) for name in sorted(files)}
+
+
+def idle_wrapper(test: unittest.TestCase, outside: Dict[str, str]) -> str:
+    folder = scratch.temporary_folder(test, "lh-claim-wrapper-")
+    target = real_claude.installed_claude(outside) or os.path.join(folder, "no-installed-cli")
+    return real_claude.write_wrapper(folder, target)
 
 
 def summaries(store: str) -> List[Dict[str, Any]]:
@@ -38,13 +42,13 @@ class ResultsClaimTest(unittest.TestCase):
     def setUp(self) -> None:
         self.repo, _ = scratch.make_repo(self)
         self.store = scratch.temporary_folder(self, "lh-claim-store-")
-        self.stubs = scratch.temporary_folder(self, "lh-claim-stubs-")
-        write_program(os.path.join(self.stubs, "claude"), CLAUDE_STUB.format(python=sys.executable))
+        self.outside = dict(os.environ)
+        self.wrapper = idle_wrapper(self, self.outside)
         environ = {
             **scratch.base_environment(),
             "HOME": scratch.make_home(self),
             "PLUGIN_METRICS_DIR": self.store,
-            "PATH": os.pathsep.join([self.stubs, os.environ.get("PATH", os.defpath)]),
+            "PATH": os.pathsep.join([self.wrapper, os.environ.get("PATH", os.defpath)]),
         }
         patcher = mock.patch.dict(os.environ, environ, clear=True)
         patcher.start()
@@ -80,7 +84,7 @@ class ResultsClaimTest(unittest.TestCase):
         self.assertEqual(code, 2, line)
         self.assertEqual(referee_form_errors(H13, "refusal", line), ())
         self.assertTrue(line["error"].startswith("the results folder {} is not empty".format(folder)), line)
-        self.assertFalse(os.path.exists(os.path.join(self.stubs, CLAUDE_MARKER)))
+        self.assertEqual(len(real_claude.calls(self.wrapper)), 0)
 
     def test_a_launch_refuses_a_folder_an_earlier_launch_used(self):
         folder = scratch.temporary_folder(self, "lh-claim-used-")
@@ -108,6 +112,7 @@ class ResultsClaimTest(unittest.TestCase):
         self.assertEqual(code, 2, line)
         self.assertIn("--previous", line["error"])
         self.assertEqual(os.listdir(folder), [])
+        self.assertEqual(len(real_claude.calls(self.wrapper)), 0)
 
     def test_a_claim_creates_the_claim_naming_the_run(self):
         absent = os.path.join(scratch.temporary_folder(self, "lh-claim-absent-"), "nested", "results")

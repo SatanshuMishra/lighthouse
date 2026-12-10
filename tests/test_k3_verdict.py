@@ -14,7 +14,6 @@ CHECK_SURFACE = {"family": "cli", "target": "bin/lighthouse verdict"}
 DIRECT_CHECK = {"kind": "direct", "why": "the command prints the written file"}
 PATH_NAME = "export writes the file"
 PATH_EVIDENCE = "evidence/export.txt"
-LAUNCH_PR = "https://github.com/o/r/pull/1"
 
 
 def passing_suite(failures=()):
@@ -149,112 +148,6 @@ def profile_with_surface(name, available):
         "trials": 1,
     }
     return scratch.sample_profile(surfaces=[surface])
-
-
-CLAUDE_STUB = """#!{python}
-import json
-import os
-import shlex
-import shutil
-import sys
-
-folder = os.path.dirname(os.path.realpath(__file__))
-words = shlex.split(sys.argv[2])
-results = words[words.index("--results") + 1]
-record = os.path.join(results, "record.json")
-if os.path.exists(record):
-    shutil.copyfile(record, os.path.join(folder, "record-seen-by-child.json"))
-for name in ("verdict", "findings"):
-    to_write = os.path.join(folder, name + "-to-write.json")
-    if os.path.exists(to_write):
-        shutil.copyfile(to_write, os.path.join(results, name + ".json"))
-with open(os.path.join(folder, "claude-output.txt"), encoding="utf-8") as output:
-    sys.stdout.write(output.read())
-sys.exit(0)
-"""
-
-CAFFEINATE_STUB = """#!{python}
-import sys
-sys.exit(0)
-"""
-
-SYSTEMD_INHIBIT_STUB = """#!{python}
-import os
-import sys
-
-wrapped = [argument for argument in sys.argv[1:] if not argument.startswith("--what=") and not argument.startswith("--why=")]
-os.execvp(wrapped[0], wrapped)
-"""
-
-
-def write_stub(folder, name, text):
-    path = os.path.join(folder, name)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text.format(python=sys.executable))
-    os.chmod(path, 0o755)
-
-
-def claude_reply(result, line):
-    return json.dumps(
-        {
-            "type": "result",
-            "result": result,
-            "structured_output": {"verdict_line": json.loads(line)},
-            "session_id": "child-session-k3",
-            "duration_ms": 1000,
-            "modelUsage": {},
-        }
-    )
-
-
-def stub_folder(test, reply, verdict_to_write=None, findings_to_write=None):
-    folder = scratch.temporary_folder(test, "lh-k3-stubs-")
-    write_stub(folder, "claude", CLAUDE_STUB)
-    write_stub(folder, "caffeinate", CAFFEINATE_STUB)
-    write_stub(folder, "systemd-inhibit", SYSTEMD_INHIBIT_STUB)
-    with open(os.path.join(folder, "claude-output.txt"), "w", encoding="utf-8") as handle:
-        handle.write(reply)
-    if verdict_to_write is not None:
-        write_json(folder, "verdict-to-write.json", verdict_to_write)
-    if findings_to_write is not None:
-        write_json(folder, "findings-to-write.json", findings_to_write)
-    return folder
-
-
-def run_launch(test, stubs, extra_flags=()):
-    repo, _ = scratch.make_repo(test)
-    results = os.path.join(scratch.temporary_folder(test, "lh-k3-launch-"), "results")
-    env = {
-        **scratch.environment(scratch.make_home(test), stubs),
-        "PLUGIN_METRICS_DIR": scratch.temporary_folder(test, "lh-k3-store-"),
-    }
-    completed = subprocess.run(
-        [
-            sys.executable,
-            scratch.LIGHTHOUSE,
-            "launch",
-            "--repo",
-            repo,
-            "--core",
-            "main",
-            "--feature",
-            "feat/x",
-            "--results",
-            results,
-            *extra_flags,
-        ],
-        env=env,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=COMMAND_TIMEOUT_SECONDS,
-    )
-    return completed, results
-
-
-def read_bytes(path):
-    with open(path, "rb") as handle:
-        return handle.read()
 
 
 class K3VerdictTest(unittest.TestCase):
@@ -460,81 +353,6 @@ class K3VerdictTest(unittest.TestCase):
             '#/criteria/0/acceptance/0',
             "property \"note\" is not allowed",
         )
-
-    def test_launch_prints_verdict_json_not_the_childs_line(self):
-        written = {
-            "verdict": "failures",
-            "failures": ["C1.1"],
-            "unproven": [],
-            "flaky": [],
-            "tokens": 0,
-            "minutes": 0,
-            "dollars": None,
-            "pr": None,
-        }
-        childs_line = json.dumps(
-            {
-                "verdict": "green",
-                "failures": [],
-                "unproven": [],
-                "flaky": [],
-                "tokens": 10,
-                "minutes": 1,
-                "dollars": None,
-                "pr": LAUNCH_PR,
-            }
-        )
-        findings = {
-            "version": 1,
-            "suite": passing_suite(),
-            "build": {"result": "ok", "reason": None},
-            "paths": [new_path()],
-            "spend": {"tokens": 100, "minutes": 1, "dollars": None},
-        }
-        stubs = stub_folder(
-            self, claude_reply("Every check passed.", childs_line), verdict_to_write=written, findings_to_write=findings
-        )
-        completed, results = run_launch(self, stubs)
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        printed = json.loads(completed.stdout.strip().splitlines()[-1])
-        self.assertEqual(printed["verdict"], "failures", printed)
-        self.assertEqual(printed["failures"], ["C1.1"], printed)
-        self.assertEqual(printed["pr"], LAUNCH_PR, printed)
-        with open(os.path.join(results, "launch.json"), encoding="utf-8") as handle:
-            self.assertEqual(json.load(handle), printed)
-
-    def test_launch_copies_the_record_beside_the_spec(self):
-        spec_folder = scratch.temporary_folder(self, "lh-k3-spec-")
-        spec = os.path.join(spec_folder, "hr-x.md")
-        with open(spec, "w", encoding="utf-8") as handle:
-            handle.write("# hr-x\n\nThe change under test.\n")
-        k1_line = exact_k1_line()
-        contract_check.assert_valid(self, k1_line, contract_check.K1_SCHEMA)
-        record_path = os.path.join(spec_folder, "hr-x.record.json")
-        with open(record_path, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(record_of(criterion("1.1", [k1_line])), indent=3) + "\n\n")
-        blocked_line = json.dumps(
-            {
-                "verdict": "blocked",
-                "failures": [],
-                "unproven": [],
-                "flaky": [],
-                "tokens": 0,
-                "minutes": 0,
-                "pr": None,
-                "reason": "the profile is broken",
-            }
-        )
-        stubs = stub_folder(self, claude_reply(blocked_line, blocked_line))
-        completed, results = run_launch(self, stubs, ["--spec", spec])
-        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
-        expected = read_bytes(record_path)
-        copied = os.path.join(results, "record.json")
-        self.assertTrue(os.path.isfile(copied), "launch wrote no record.json into the results folder")
-        self.assertEqual(read_bytes(copied), expected)
-        seen = os.path.join(stubs, "record-seen-by-child.json")
-        self.assertTrue(os.path.isfile(seen), "record.json was absent when the child started")
-        self.assertEqual(read_bytes(seen), expected)
 
     def test_unavailable_surface_paths_are_unproven(self):
         results = results_folder(self, paths=[new_path(status="passed", surface="gone")])

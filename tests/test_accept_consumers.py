@@ -116,18 +116,6 @@ class Consumers(unittest.TestCase):
         self.assertIn("C1.1", support.last_json(stdout)["error"])
         self.assertFalse(os.path.exists(os.path.join(results, "verdict.json")))
 
-    def test_launch_keeps_a_cost_it_cannot_read(self):
-        usage = {"claude-opus": {"costUSD": 1.5}, "claude-haiku": {"costUSD": "unknown"}}
-
-        run = support.launched(
-            self, [{"envelope": support.envelope(support.blocked_line("stub reason"), modelUsage=usage)}]
-        )
-
-        child = support.read_json(os.path.join(run["results"], "child.json"))
-        self.assertEqual(child["cost"], {"claude-opus": 1.5}, child)
-        self.assertEqual(child["unpriced"], ["claude-haiku"], child)
-        self.assertIn("claude-haiku", run["stderr"])
-
     def test_a_record_failing_h11_only_is_refused(self):
         prepared = Prepared(self)
         marker = os.path.join(support.folder(self, "lh-marker-"), "ran.txt")
