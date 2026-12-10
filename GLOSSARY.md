@@ -147,3 +147,10 @@ The claude -p session a held-out pass starts once with a fixed history of at lea
 **Bounded test**:
 A test the project's own runner configuration ends when it hangs, through a per-test timeout the runner applies by default or that the project sets; readiness lists each runner of the suite command whose tests are not bounded as a test-bound item.
 _Avoid_: test limit, test cap
+
+**Real-Claude test**:
+A test whose code under test starts claude and which runs the installed Claude Code CLI, pinned to claude-sonnet-5-5 at the lowest effort the behaviour allows; it skips when CI is set and fails when CI is unset and claude is missing.
+
+**Recording wrapper**:
+The program named claude a test puts first on PATH, which records the arguments, working folder, process id, environment and input it was given and then replaces itself with the installed CLI unchanged, so every reply comes from real Claude.
+_Avoid_: stub, fake claude, scripted claude
