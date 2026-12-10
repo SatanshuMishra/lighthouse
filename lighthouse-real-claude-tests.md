@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: parked
-Updated: 2026-12-10T16:06:55.603Z
+Updated: 2026-12-10T16:08:10.083Z
 Next ids: c5 D4 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off docs/specs/real-claude-tests.md with its decisions, record
 
 ## Next step
 
-The drive entered lead and runs it next.
+The drive entered build and runs it next.
 
 ## Decisions in force
 
