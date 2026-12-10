@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: parked
-Updated: 2026-12-10T17:53:39.444Z
+Updated: 2026-12-10T17:54:52.789Z
 Next ids: c5 D6 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off docs/specs/real-claude-tests.md with its decisions, record
 
 ## Next step
 
-The drive entered ship and runs it next.
+The drive entered awaiting-merge: pull requests are ready to merge; it resumes on pipeline drive event --name merged.
 
 ## Decisions in force
 
