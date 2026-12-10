@@ -70,11 +70,6 @@ class Conversation(NamedTuple):
     reason: Optional[str]
 
 
-class ModelCosts(NamedTuple):
-    cost: Dict[str, float]
-    unpriced: Tuple[str, ...]
-
-
 def parser() -> Parser:
     arguments = Parser(prog="lighthouse launch", add_help=False)
     for flag in ("--repo", "--core", "--feature", "--results"):
@@ -270,7 +265,7 @@ def launch(
         return refused(results, str(problem), warnings)
     summary = summary_text(talk)
     told = summary if talk.reason is None else "{}; blocked: {}".format(summary, talk.reason)
-    return 0, printed, with_warnings(told, (*unpriced_warnings(costs.unpriced), *warnings))
+    return 0, printed, with_warnings(told, warnings)
 
 
 def conversation(options: argparse.Namespace, schema: Dict[str, Any], child: Child, results: str) -> Conversation:
@@ -312,13 +307,6 @@ def summary_text(talk: Conversation) -> str:
     if len(exits) == 1:
         return "lighthouse launch: the child exited {}".format(exits[0])
     return "lighthouse launch: the child exited {}, was re-asked once in the same session and exited {}".format(*exits)
-
-
-def unpriced_warnings(unpriced: Tuple[str, ...]) -> Tuple[str, ...]:
-    return tuple(
-        "lighthouse launch: the child's cost report gives no number costUSD for {}; child.json lists it under unpriced".format(model)
-        for model in unpriced
-    )
 
 
 def copy_record(results: str, options: argparse.Namespace) -> None:
@@ -458,12 +446,10 @@ def cost_of(entry: Any) -> Optional[float]:
     return cost if is_number(cost) else None
 
 
-def model_costs(calls: Tuple[Call, ...]) -> ModelCosts:
+def model_costs(calls: Tuple[Call, ...]) -> Dict[str, float]:
     entries = [(model, cost_of(entry)) for call in calls for model, entry in model_usage(call)]
     priced = [(model, cost) for model, cost in entries if cost is not None]
-    cost = {model: sum(amount for name, amount in priced if name == model) for model, _ in priced}
-    unpriced = tuple(dict.fromkeys(model for model, amount in entries if amount is None))
-    return ModelCosts(cost, unpriced)
+    return {model: sum(amount for name, amount in priced if name == model) for model, _ in priced}
 
 
 def child_minutes(child: ChildRun, output: Optional[Dict[str, Any]]) -> float:
@@ -492,12 +478,11 @@ def priority() -> Dict[str, Any]:
     return {"nice": os.getpriority(os.PRIO_PROCESS, 0), "background": background_priority()}
 
 
-def child_record(calls: Tuple[Call, ...], costs: ModelCosts, keep_awake: str) -> Dict[str, Any]:
+def child_record(calls: Tuple[Call, ...], costs: Dict[str, float], keep_awake: str) -> Dict[str, Any]:
     recorded = [call_record(call) for call in calls]
     return {
         "session_id": recorded[0]["session_id"],
-        "cost": costs.cost,
-        "unpriced": list(costs.unpriced),
+        "cost": costs,
         "minutes": round(sum(entry["minutes"] for entry in recorded), 3),
         "exit": recorded[-1]["exit"],
         "calls": recorded,

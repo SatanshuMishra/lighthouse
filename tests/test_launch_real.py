@@ -3,6 +3,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 import unittest
 from typing import Any, Callable, Dict, List, NamedTuple
@@ -11,6 +12,7 @@ from lighthouse_tool import launch as launch_tool
 from lighthouse_tool import noninteractive
 from tests import real_claude, scratch
 from tests.accept_support import H13, json_lines, read_bytes, read_json, referee_errors, referee_form_errors
+from tests.test_launch import awake_stand_ins, calls_of
 
 ROOT = scratch.ROOT
 ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000
@@ -298,6 +300,57 @@ class UncreatableStateFolderLaunchTest(unittest.TestCase):
         line = last_line(launch.stdout)
         self.assertEqual(referee_form_errors(H13, "blocked", line), ())
         self.assertEqual(read_json(os.path.join(launch.results, "launch.json")), line)
+
+
+class SignedInBlockedLaunchTest(unittest.TestCase):
+    def test_a_real_blocked_reply_is_printed_and_recorded(self):
+        wrapper = real_claude.write_wrapper(scratch.temporary_folder(self, "lh-wrapper-"), real_claude.require_claude())
+        store = scratch.temporary_folder(self, "lh-store-")
+        stand_ins = awake_stand_ins(self)
+        open(os.path.join(stand_ins, "caffeinate-ignores-the-child"), "w").close()
+        env = real_claude.signed_in_environment(wrapper, store)
+        first, rest = env["PATH"].split(os.pathsep, 1)
+        launch = real_claude.run_launch(
+            {**env, "PATH": os.pathsep.join([first, stand_ins, rest])}, real_claude.feature_repo(missing_feature=True)
+        )
+        self.assertEqual(launch.code, 0, launch.stderr)
+        records = real_claude.calls(wrapper)
+        self.assertIn(len(records), (1, 2))
+        if len(records) == 2:
+            self.assertIn("--resume", records[1]["argv"])
+        line = last_line(launch.stdout)
+        self.assertEqual(referee_form_errors(H13, "blocked", line), ())
+        self.assertEqual(read_json(os.path.join(launch.results, "launch.json")), line)
+        child = read_json(os.path.join(launch.results, "child.json"))
+        self.assertEqual(
+            sorted(child), ["calls", "cost", "exit", "keep_awake", "minutes", "priority", "session_id"]
+        )
+        self.assertEqual(list(child["cost"]), [real_claude.SONNET])
+        self.assertGreater(child["cost"][real_claude.SONNET], 0)
+        self.assertGreater(child["minutes"], 0)
+        self.assertNotIn("unpriced", launch.stderr)
+        if sys.platform == "darwin":
+            guards = calls_of(stand_ins, "caffeinate")
+            self.assertEqual(
+                [guard["argv"] for guard in guards], [["-i", "-w", str(record["pid"])] for record in records]
+            )
+            for guard in guards:
+                self.assertTrue(guard["alive_at_start"], guard)
+                self.assertTrue(guard["stopped"], guard)
+                self.assertTrue(guard["ended_after_child"], guard)
+        state = os.path.join(os.path.expanduser("~"), ".lighthouse", os.path.basename(launch.repo))
+        limits = [
+            os.path.join(directory, name)
+            for folder in (launch.results, state)
+            for directory, _, names in os.walk(folder)
+            for name in names
+            if name == "limits.json"
+        ]
+        self.assertEqual(limits, [])
+        self.assertNotIn("time limit", launch.stdout + launch.stderr)
+        summaries = store_lines(store, "summary")
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual((summaries[0]["verdict"], summaries[0]["reason"]), (line["verdict"], line["reason"]))
 
 
 class SignedInVerdictLaunchTest(unittest.TestCase):
