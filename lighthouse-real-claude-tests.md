@@ -1,7 +1,7 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: parked
-Updated: 2026-12-10T17:35:16.330Z
-Next ids: c5 D5 R1 S1
+Updated: 2026-12-10T17:35:16.838Z
+Next ids: c5 D6 R1 S1
 
 ## Goal
 
@@ -28,6 +28,7 @@ The drive entered review and runs it next.
 - D2 lead: spec-check refused: retry: Gave launch-cost-record the 0.10.1 version bump with plugin.json and CHANGELOG.md in its files; the release check and guarantees check now pass, so spec-check can be retried.
 - D3 lead: build fail: park: Every commit in this run must be signed with the passphrase-protected SSH key ~/.ssh/id_ed25519, and no SSH agent holding it is reachable from the unattended session, so Lane 0's commit failed and every later commit would fail the same way. Turning off signing would override the owner's global git policy and push unsigned commits, which is the owner's decision. Resume at the build state after loading the key into an agent the drive inherits (ssh-add) or after deciding on unsigned run commits; Lane 0's written tests remain untracked in the real-claude tree.
 - D4 lead: build fail: retry: The owner loaded the signing key into a reachable agent and a signed commit now succeeds, so the build can be retried.
+- D5 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 
 ## Open risks
 
