@@ -1,6 +1,6 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: parked
-Updated: 2026-12-10T14:15:04.870Z
+Updated: 2026-12-10T16:06:55.603Z
 Next ids: c5 D4 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off docs/specs/real-claude-tests.md with its decisions, record
 
 ## Next step
 
-Owner: load ~/.ssh/id_ed25519 into an SSH agent the drive inherits (ssh-add), or decide on unsigned run commits, then run pipeline drive event --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug real-claude-tests --name resume and one background pipeline drive wait. The drive parked at lead because Lane 0's commit could not be signed; its written tests remain untracked in the real-claude tree.
+The drive entered lead and runs it next.
 
 ## Decisions in force
 
