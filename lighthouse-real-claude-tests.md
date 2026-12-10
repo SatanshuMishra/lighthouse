@@ -1,7 +1,7 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: active
-Updated: 2026-12-10T14:04:25.461Z
-Next ids: c5 D2 R1 S1
+Updated: 2026-12-10T14:04:25.685Z
+Next ids: c5 D3 R1 S1
 
 ## Goal
 
@@ -25,6 +25,7 @@ The drive entered spec-check and runs it next.
 ## Decisions in force
 
 - D1 hand-off: build real-claude-tests as one MSP through the drive: Hand the spec to pipeline setup and the drive as one MSP, real-claude, with slug real-claude-tests and the FEATURE branch fix/real-claude-tests; the owner's waiver of the interview stands in for the read-back approval.
+- D2 lead: spec-check refused: retry: Gave launch-cost-record the 0.10.1 version bump with plugin.json and CHANGELOG.md in its files; the release check and guarantees check now pass, so spec-check can be retried.
 
 ## Open risks
 
