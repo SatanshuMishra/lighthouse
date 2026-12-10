@@ -1,7 +1,7 @@
 # lighthouse-real-claude-tests: Replace every scripted claude in lighthouse's tests with the real Claude Code CLI
 Status: active
-Updated: 2026-12-10T13:14:41.328Z
-Next ids: c5 D1 R1 S1
+Updated: 2026-12-10T14:01:51.449Z
+Next ids: c5 D2 R1 S1
 
 ## Goal
 
@@ -23,6 +23,8 @@ Not started.
 Finish interphase grounding (Phase 3) on the stubbed test files, then design seams, criteria and Steps in docs/specs/real-claude-tests.record.json.
 
 ## Decisions in force
+
+- D1 hand-off: build real-claude-tests as one MSP through the drive: Hand the spec to pipeline setup and the drive as one MSP, real-claude, with slug real-claude-tests and the FEATURE branch fix/real-claude-tests; the owner's waiver of the interview stands in for the read-back approval.
 
 ## Open risks
 
