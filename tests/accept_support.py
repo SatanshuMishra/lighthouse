@@ -411,35 +411,6 @@ print("[]")
 sys.exit(0)
 """
 
-CLAUDE_STUB = """#!{python}
-{observe}
-
-CALLS = {calls!r}
-REPLIES = {replies!r}
-RESULTS = {results!r}
-record = observed(given_input())
-with open(CALLS, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(record) + "\\n")
-with open(CALLS, encoding="utf-8") as handle:
-    index = len([line for line in handle.read().splitlines() if line.strip()]) - 1
-with open(REPLIES, encoding="utf-8") as handle:
-    replies = json.load(handle)
-if index >= len(replies):
-    sys.stdout.write("no scripted reply for call {{}}".format(index + 1))
-    sys.exit(3)
-reply = replies[index]
-for name, text in sorted(reply.get("files", {{}}).items()):
-    path = os.path.join(RESULTS, name)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
-if "envelope" in reply:
-    sys.stdout.write(json.dumps(reply["envelope"]))
-    sys.exit(0)
-sys.stdout.write(reply["raw"])
-sys.exit(reply.get("exit", 0))
-"""
-
 PULL_REQUEST_STUB = """#!{python}
 {observe}
 
@@ -513,19 +484,6 @@ class Stubs:
             GIT_WRAPPER.format(python=sys.executable, observe=self.observe, calls=self.calls_path("git")),
         )
 
-    def claude(self, results: str, replies: Sequence[Dict[str, Any]]) -> None:
-        replies_path = write_json(os.path.join(self.calls_folder, "claude-replies.json"), list(replies))
-        write_program(
-            os.path.join(self.folder, "claude"),
-            CLAUDE_STUB.format(
-                python=sys.executable,
-                observe=self.observe,
-                calls=self.calls_path("claude"),
-                replies=replies_path,
-                results=results,
-            ),
-        )
-
     def pull_request(self, reply: Dict[str, Any]) -> None:
         write_program(
             os.path.join(self.folder, "pull-request"),
@@ -591,21 +549,6 @@ def judged_results(test: unittest.TestCase, findings: Dict[str, Any], suite: Opt
 
 def launch_flags(repo: str, results: str) -> List[str]:
     return ["--repo", repo, "--core", CORE, "--feature", FEATURE, "--results", results]
-
-
-def launched(test: unittest.TestCase, replies: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
-    repo, _ = feature_repo(test)
-    results = results_folder(test)
-    stubs = Stubs(test)
-    stubs.claude(results, replies)
-    env = environment(test, stubs.folder)
-    code, stdout, stderr = lighthouse(["launch", *launch_flags(repo, results)], env)
-    return {"code": code, "stdout": stdout, "stderr": stderr, "results": results, "calls": stubs.calls("claude")}
-
-
-def envelope(line: Any, session: str = "s1", result: Optional[str] = None, **extra: Any) -> Dict[str, Any]:
-    body = {"session_id": session, "structured_output": {"verdict_line": line}, **extra}
-    return {**body, "result": result} if result is not None else body
 
 
 def prompt_of(argv: Sequence[str]) -> str:

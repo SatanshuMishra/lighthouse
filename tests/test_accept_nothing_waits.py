@@ -1,10 +1,9 @@
-import json
 import os
 import stat
 import unittest
 
 from tests import accept_support as support
-from tests import scratch
+from tests import real_claude, scratch
 
 TYPED = support.TYPED
 CREDENTIAL_PASSWORD = "s3cret-value"
@@ -36,6 +35,12 @@ def write_credentials(home, repo):
         handle.write("APP_USER=tester\nAPP_PASSWORD={}\n".format(CREDENTIAL_PASSWORD))
     os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
     return path
+
+
+def idle_wrapper(test):
+    folder = scratch.temporary_folder(test, "lh-wrapper-")
+    target = real_claude.installed_claude(os.environ) or os.path.join(folder, "no-installed-cli")
+    return real_claude.write_wrapper(folder, target)
 
 
 class NothingWaits(unittest.TestCase):
@@ -99,32 +104,27 @@ class NothingWaits(unittest.TestCase):
             support.assert_noninteractive(self, call, "git call {}".format(index))
         support.assert_noninteractive(self, gh_calls[0], "gh call")
 
-    def test_with_credentials_and_child_get_no_input(self):
+    def test_with_credentials_gets_no_input(self):
         repo, _ = support.feature_repo(self)
         home = scratch.make_home(self)
         profile = scratch.write_profile(repo, credentials_profile())
         write_credentials(home, repo)
-        stubs = support.Stubs(self)
         recorder = support.Recorder(self)
-        results = support.results_folder(self)
-        line = support.blocked_line("stub reason")
-        stubs.claude(results, [{"envelope": support.envelope(line, result=json.dumps(line))}])
-        env = support.environment(self, stubs.folder, home=home)
+        wrapper = idle_wrapper(self)
+        env = support.environment(self, wrapper, home=home)
 
-        credentials_outcome = support.lighthouse(
+        code, stdout, stderr = support.lighthouse(
             ["with-credentials", "--repo", repo, "--profile", profile, "--", *recorder.argv("with-credentials")],
             env,
             TYPED,
         )
-        launch_outcome = support.lighthouse(["launch", *support.launch_flags(repo, results)], env, TYPED)
 
-        shown = "\n".join(stdout + stderr for _, stdout, stderr in (credentials_outcome, launch_outcome))
+        shown = stdout + stderr
+        self.assertEqual(code, 0, shown)
         self.assertNotIn(CREDENTIAL_PASSWORD, shown)
         self.assertTrue(os.path.exists(recorder.record_path("with-credentials")), shown)
         support.assert_noninteractive(self, recorder.read("with-credentials"), "with-credentials")
-        claude_calls = stubs.calls("claude")
-        self.assertGreaterEqual(len(claude_calls), 1, shown)
-        support.assert_noninteractive(self, claude_calls[0], "the child claude session")
+        self.assertEqual(len(real_claude.calls(wrapper)), 0)
 
     def test_existing_ssh_command_and_git_config_are_kept(self):
         repo, _ = support.feature_repo(self)
