@@ -145,6 +145,47 @@ class ProfileEnvironmentTest(unittest.TestCase):
         self.assert_one_pip_problem(through_parent, parent_install)
         self.assertEqual(of_kind(through_parent, "command"), [], through_parent)
 
+    def test_ends_a_cd_or_an_activation_where_its_subshell_or_pipeline_ends(self):
+        leaked_cd = "(cd backend && python3 -m venv --upgrade-deps .venv) && .venv/bin/pip install -e ."
+        scoped_cd = "(cd backend && python3 -m venv .venv) && backend/.venv/bin/pip install -e ."
+        glued_close = "(cd backend;) && python3 -m venv .venv && .venv/bin/pip install -e ."
+        emptied_subshell = "(cd backend && true) && python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip"
+        piped_cd = "cd backend | cat; python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip"
+        scoped_activation = "python3 -m venv .venv && (. .venv/bin/activate) && pip install -e ."
+
+        _, leaked = checked(self, setup={"command": leaked_cd})
+        _, scoped = checked(self, setup={"command": scoped_cd})
+        _, glued = checked(self, setup={"command": glued_close})
+        _, emptied = checked(
+            self,
+            setup={"command": emptied_subshell},
+            suite={"command": "backend/.venv/bin/python -m unittest discover", "junit": None},
+        )
+        _, piped = checked(
+            self, setup={"command": piped_cd}, suite={"command": ".venv/bin/python -m unittest discover", "junit": None}
+        )
+        _, activation = checked(self, setup={"command": scoped_activation})
+
+        self.assert_command_problem_naming(leaked, ".venv/bin/pip")
+        self.assert_one_pip_problem(scoped, scoped_cd)
+        self.assertEqual(of_kind(scoped, "command"), [], scoped)
+        self.assert_one_pip_problem(glued, glued_close)
+        self.assert_command_problem_naming(emptied, "backend/.venv/bin/python")
+        self.assertEqual(piped, [])
+        self.assertEqual(of_kind(activation, "pip"), [], activation)
+
+    def test_keeps_reading_installs_after_a_cd_to_a_folder_it_cannot_name(self):
+        for target in ('"api server"', "sdk+cli", '"$PWD"', "~/work", "-", ""):
+            setup = "cd {} && python3 -m venv .venv && .venv/bin/pip install -e .".format(target)
+            _, problems = checked(self, setup={"command": setup})
+            self.assert_one_pip_problem(problems, setup)
+
+        escaping = 'cd "$APP" && python3 -m venv ../.venv && ../.venv/bin/python -m pip install --upgrade pip'
+        _, escaped = checked(
+            self, setup={"command": escaping}, suite={"command": ".venv/bin/python -m unittest discover", "junit": None}
+        )
+        self.assert_command_problem_naming(escaped, ".venv/bin/python")
+
     def test_reads_pip_options_before_the_install_and_combined_flags(self):
         quiet_pip = "python3 -m venv .venv && .venv/bin/pip -q install -e ."
         valued_python = "python3 -m venv .venv && .venv/bin/python -m pip --log pip.log install -e ."

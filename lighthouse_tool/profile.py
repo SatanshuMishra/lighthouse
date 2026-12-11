@@ -70,6 +70,9 @@ WORKFLOW_SUFFIXES = (".yml", ".yaml")
 
 SEGMENT_SEPARATORS = frozenset(["&&", "||", ";", ";;", "|", "|&", "&"])
 GROUPING_TOKENS = frozenset(["(", ")", "((", "))"])
+PIPELINE_SEPARATORS = frozenset(["|", "|&"])
+ASYNCHRONOUS_SEPARATORS = frozenset([*PIPELINE_SEPARATORS, "&"])
+PUNCTUATION = frozenset("();<>|&")
 SHELL_BUILTINS = frozenset(
     [
         ":", ".", "[", "alias", "bg", "break", "cd", "command", "continue", "declare", "echo", "eval", "exec", "exit",
@@ -184,6 +187,8 @@ VENV_LONG_OPTIONS = (
     "--without-scm-ignore-files",
 )
 REPOSITORY_ROOT = "."
+UNNAMED_FOLDER = "\0cd{}"
+PREVIOUS_FOLDER = "-"
 ENVIRONMENT_PROGRAMS = "bin"
 ACTIVATE_SCRIPT = re.compile(r"^activate$")
 PIP_DETAIL = (
@@ -196,9 +201,24 @@ PIP_DETAIL = (
 Environments = Mapping[str, bool]
 
 
+class Folder(NamedTuple):
+    anchor: str
+    path: str
+
+
+ROOT_FOLDER = Folder("", REPOSITORY_ROOT)
+
+
 class Place(NamedTuple):
     environments: FrozenSet[str]
-    folder: Optional[str]
+    folder: Folder
+
+
+class Segment(NamedTuple):
+    words: List[str]
+    opens: int
+    closes: int
+    keeps_folder: bool
 
 
 class EnvironmentWalk(NamedTuple):
@@ -507,18 +527,40 @@ def is_redirection(token: str) -> bool:
 
 
 def segments_of(tokens: List[str]) -> List[List[str]]:
-    segments: List[List[str]] = [[]]
+    return [segment.words for segment in scoped_segments(tokens)]
+
+
+def scoped_segments(tokens: List[str]) -> List[Segment]:
+    finished: Tuple[Segment, ...] = ()
+    words: Tuple[str, ...] = ()
+    opens = closes = 0
+    before = ""
     skip_next = False
     for token in tokens:
         if skip_next:
             skip_next = False
         elif token in SEGMENT_SEPARATORS:
-            segments = [*segments, []]
+            finished = (*finished, segment_between(words, opens, closes, before, token))
+            words, opens, closes, before = (), 0, 0, token
         elif is_redirection(token):
             skip_next = True
-        elif token not in GROUPING_TOKENS:
-            segments = [*segments[:-1], [*segments[-1], token]]
-    return [segment for segment in segments if segment]
+        elif token in GROUPING_TOKENS and token.startswith(")") and not words and not opens and finished:
+            last = finished[-1]
+            finished = (*finished[:-1], last._replace(closes=last.closes + token.count(")")))
+        else:
+            opens, closes = opens + grouping(token, "("), closes + grouping(token, ")")
+            words = words if token in GROUPING_TOKENS else (*words, token)
+    finished = (*finished, segment_between(words, opens, closes, before, ""))
+    return [segment for segment in finished if segment.words]
+
+
+def grouping(token: str, parenthesis: str) -> int:
+    return token.count(parenthesis) if set(token) <= PUNCTUATION else 0
+
+
+def segment_between(words: Tuple[str, ...], opens: int, closes: int, before: str, after: str) -> Segment:
+    in_own_shell = before in PIPELINE_SEPARATORS or after in ASYNCHRONOUS_SEPARATORS
+    return Segment(list(words), opens, closes, not in_own_shell)
 
 
 def setup_command(profile: Dict[str, Any]) -> Optional[str]:
@@ -528,7 +570,12 @@ def setup_command(profile: Dict[str, Any]) -> Optional[str]:
 
 def setup_environments(profile: Dict[str, Any]) -> Dict[str, bool]:
     command = setup_command(profile)
-    return walked(command, {}).environments if command is not None else {}
+    environments = walked(command, {}).environments if command is not None else {}
+    return {folder: upgraded for folder, upgraded in environments.items() if not is_unnamed(folder)}
+
+
+def is_unnamed(folder: str) -> bool:
+    return folder.startswith(UNNAMED_FOLDER.format(""))
 
 
 def environments_before(profile: Dict[str, Any], command: str, after_setup: Environments) -> Environments:
@@ -553,47 +600,54 @@ def walked(command: str, environments: Environments) -> EnvironmentWalk:
         tokens = tokens_of(command)
     except ValueError:
         return EnvironmentWalk(dict(environments), (), ())
-    return environment_walk(segments_of(tokens), environments)
+    return environment_walk(scoped_segments(tokens), environments)
 
 
-def environment_walk(segments: List[List[str]], environments: Environments) -> EnvironmentWalk:
+def environment_walk(segments: List[Segment], environments: Environments) -> EnvironmentWalk:
     current = dict(environments)
     bundled: Tuple[str, ...] = ()
     known: Tuple[Place, ...] = ()
     activated: Optional[PipInstall] = None
-    here: Optional[str] = REPOSITORY_ROOT
-    for segment in segments:
+    here = ROOT_FOLDER
+    enclosing: Tuple[Tuple[Folder, Optional[PipInstall]], ...] = ()
+    for position, segment in enumerate(segments):
+        enclosing = (*enclosing, *[(here, activated)] * segment.opens)
         known = (*known, Place(frozenset(current), here))
-        words = program_words(segment)
-        if not words or here is None:
-            continue
-        program, arguments = words[0], words[1:]
+        words = program_words(segment.words)
+        program, arguments = (words[0], words[1:]) if words else ("", [])
         if program == "cd":
-            here = folder_entered(here, arguments)
-            continue
-        current = {**current, **created_environments(program, arguments, here)}
-        activated = activated_environment(program, arguments, here) or activated
-        install = pip_install(program, arguments, activated, here)
-        if install is None or install.folder not in current:
-            continue
-        if upgrades_pip(install.arguments):
-            current = {**current, install.folder: True}
-        elif not current[install.folder]:
-            bundled = (*bundled, install.spelled)
+            here = folder_entered(here, arguments, position) if segment.keeps_folder else here
+        elif program:
+            current = {**current, **created_environments(program, arguments, here)}
+            activated = (activated_environment(program, arguments, here) if segment.keeps_folder else None) or activated
+            install = pip_install(program, arguments, activated, here)
+            if install is not None and install.folder in current:
+                if upgrades_pip(install.arguments):
+                    current = {**current, install.folder: True}
+                elif not current[install.folder]:
+                    bundled = (*bundled, install.spelled)
+        if segment.closes:
+            kept = len(enclosing) - min(segment.closes, len(enclosing))
+            here, activated = enclosing[kept] if kept < len(enclosing) else (here, activated)
+            enclosing = enclosing[:kept]
     return EnvironmentWalk(current, bundled, known)
 
 
-def from_root(here: str, path: str) -> str:
-    return posixpath.normpath(posixpath.join(here, path))
+def located(here: Folder, path: str) -> str:
+    joined = posixpath.normpath(posixpath.join(here.path, path))
+    return joined if posixpath.isabs(joined) or not here.anchor else posixpath.join(here.anchor, joined)
 
 
-def folder_entered(here: str, arguments: List[str]) -> Optional[str]:
-    if len(arguments) != 1 or not LITERAL_DIRECTORY.match(arguments[0]):
-        return None
-    return from_root(here, arguments[0])
+def folder_entered(here: Folder, arguments: List[str], position: int) -> Folder:
+    if len(arguments) != 1 or arguments[0] == PREVIOUS_FOLDER or not LITERAL_DIRECTORY.match(arguments[0]):
+        return Folder(UNNAMED_FOLDER.format(position), REPOSITORY_ROOT)
+    target = arguments[0]
+    if posixpath.isabs(target):
+        return Folder("", posixpath.normpath(target))
+    return Folder(here.anchor, posixpath.normpath(posixpath.join(here.path, target)))
 
 
-def created_environments(program: str, arguments: List[str], here: str) -> Dict[str, bool]:
+def created_environments(program: str, arguments: List[str], here: Folder) -> Dict[str, bool]:
     if not PYTHON_PROGRAM.match(posixpath.basename(program)):
         return {}
     module = python_module(arguments)
@@ -603,7 +657,7 @@ def created_environments(program: str, arguments: List[str], here: str) -> Dict[
     if VENV_HELP_OPTIONS.intersection(options):
         return {}
     upgraded = UPGRADE_DEPS_OPTION in options
-    return {from_root(here, folder): upgraded for folder in venv_folders(options)}
+    return {located(here, folder): upgraded for folder in venv_folders(options)}
 
 
 def venv_option(word: str) -> str:
@@ -634,15 +688,15 @@ def environment_folder(path: str, name_pattern: "re.Pattern") -> Optional[str]:
     return folder
 
 
-def activated_environment(program: str, arguments: List[str], here: str) -> Optional[PipInstall]:
+def activated_environment(program: str, arguments: List[str], here: Folder) -> Optional[PipInstall]:
     if program not in ACTIVATE_PROGRAMS or not arguments:
         return None
     folder = environment_folder(arguments[0], ACTIVATE_SCRIPT)
-    return PipInstall(from_root(here, folder), folder, []) if folder is not None else None
+    return PipInstall(located(here, folder), folder, []) if folder is not None else None
 
 
 def pip_install(
-    program: str, arguments: List[str], activated: Optional[PipInstall], here: str
+    program: str, arguments: List[str], activated: Optional[PipInstall], here: Folder
 ) -> Optional[PipInstall]:
     if "/" in program:
         return environment_pip_install(program, arguments, here)
@@ -658,7 +712,7 @@ def pip_install(
     return activated._replace(arguments=install) if install is not None else None
 
 
-def environment_pip_install(program: str, arguments: List[str], here: str) -> Optional[PipInstall]:
+def environment_pip_install(program: str, arguments: List[str], here: Folder) -> Optional[PipInstall]:
     pip_folder = environment_folder(program, ENVIRONMENT_PIP)
     python_folder = environment_folder(program, ENVIRONMENT_PYTHON)
     if pip_folder is not None:
@@ -667,7 +721,7 @@ def environment_pip_install(program: str, arguments: List[str], here: str) -> Op
         folder, install = python_folder, install_arguments(pip_module_arguments(arguments))
     else:
         return None
-    return PipInstall(from_root(here, folder), folder, install) if install is not None else None
+    return PipInstall(located(here, folder), folder, install) if install is not None else None
 
 
 def pip_module_arguments(arguments: List[str]) -> Optional[List[str]]:
@@ -736,11 +790,12 @@ def command_fault(root: str, command: str, environments: Optional[Environments] 
         tokens = tokens_of(command)
     except ValueError as error:
         return "it cannot be parsed: {}".format(error)
-    segments = segments_of(tokens)
+    scoped = scoped_segments(tokens)
+    segments = [segment.words for segment in scoped]
     known = (
-        environment_walk(segments, environments).known
+        environment_walk(scoped, environments).known
         if environments is not None
-        else (Place(frozenset(), REPOSITORY_ROOT),) * len(segments)
+        else (Place(frozenset(), ROOT_FOLDER),) * len(segments)
     )
     programs = [(words, here) for words, here in zip((program_words(segment) for segment in segments), known) if words]
     if not programs:
@@ -780,7 +835,7 @@ def exists_in_any(folders: List[str], path: str) -> bool:
 
 
 def segment_fault(
-    folders: List[str], program: str, arguments: List[str], place: Place = Place(frozenset(), REPOSITORY_ROOT)
+    folders: List[str], program: str, arguments: List[str], place: Place = Place(frozenset(), ROOT_FOLDER)
 ) -> Optional[str]:
     if not program_resolves(folders, program, place):
         return "program {} is not a shell builtin, not on PATH and not an existing path".format(program)
@@ -791,16 +846,14 @@ def segment_fault(
     return None
 
 
-def program_resolves(folders: List[str], program: str, place: Place = Place(frozenset(), REPOSITORY_ROOT)) -> bool:
+def program_resolves(folders: List[str], program: str, place: Place = Place(frozenset(), ROOT_FOLDER)) -> bool:
     if "/" in program:
         return exists_in_any(folders, program) or in_environment_programs(program, place)
     return program in SHELL_BUILTINS or shutil.which(program) is not None or exists_in_any(folders, program)
 
 
 def in_environment_programs(program: str, place: Place) -> bool:
-    if place.folder is None:
-        return False
-    programs = from_root(place.folder, posixpath.dirname(program))
+    programs = located(place.folder, posixpath.dirname(program))
     return any(programs == posixpath.join(folder, ENVIRONMENT_PROGRAMS) for folder in place.environments)
 
 
