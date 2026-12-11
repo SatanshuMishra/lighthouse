@@ -1,7 +1,7 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: active
-Updated: 2026-12-11T19:40:30.757Z
-Next ids: c5 D1 R1 S1
+Updated: 2026-12-11T20:04:42.374Z
+Next ids: c5 D2 R1 S1
 
 ## Goal
 
@@ -23,6 +23,8 @@ interphase (unattended, bug pathway) is grounding slug profile-setup-interpreter
 Finish interphase grounding for slug profile-setup-interpreters (unattended bug pathway): write the draft repro test, design seams, criteria and Steps in docs/specs/profile-setup-interpreters.record.json, then render, review and hand off.
 
 ## Decisions in force
+
+- D1 hand-off: build profile-setup-interpreters as one MSP through the drive: Hand the spec to pipeline setup and the drive as one MSP, profile-interpreters, with slug profile-setup-interpreters and FEATURE branch fix/profile-setup-interpreters; the owner's instruction to work autonomously stands in for the read-back approval.
 
 ## Open risks
 
