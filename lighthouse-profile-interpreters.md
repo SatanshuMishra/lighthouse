@@ -1,7 +1,7 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: active
-Updated: 2026-12-11T21:54:31.557Z
-Next ids: c5 D4 R1 S1
+Updated: 2026-12-11T21:54:31.779Z
+Next ids: c5 D5 R1 S1
 
 ## Goal
 
@@ -27,6 +27,7 @@ The drive entered review and runs it next.
 - D1 hand-off: build profile-setup-interpreters as one MSP through the drive: Hand the spec to pipeline setup and the drive as one MSP, profile-interpreters, with slug profile-setup-interpreters and FEATURE branch fix/profile-setup-interpreters; the owner's instruction to work autonomously stands in for the read-back approval.
 - D2 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D3 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
+- D4 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 
 ## Open risks
 
