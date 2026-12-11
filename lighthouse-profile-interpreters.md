@@ -1,7 +1,7 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: parked
-Updated: 2026-12-11T23:44:38.158Z
-Next ids: c5 D5 R1 S1
+Updated: 2026-12-11T23:44:38.379Z
+Next ids: c5 D6 R1 S1
 
 ## Goal
 
@@ -28,6 +28,7 @@ The drive entered review and runs it next.
 - D2 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D3 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 - D4 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
+- D5 lead: validate lead: review: the lead reason stays in the run home for a review-loop failure
 
 ## Open risks
 
