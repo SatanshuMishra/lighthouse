@@ -84,6 +84,15 @@ COMMAND_PREFIXES = frozenset(["!", "time", "then", "else", "elif", "do"])
 GROUP_CLOSERS = {"{": "}", "if": "fi", "while": "done", "until": "done"}
 LOOP_KEYWORDS = frozenset(["for", "select"])
 PROCESS_SUBSTITUTIONS = ("<(", ">(")
+ARITHMETIC_OPENER = "$(("
+ARITHMETIC_CLOSER = "))"
+BACKTICK_ESCAPES = re.compile(r"\\([`$\\])")
+HERE_DOCUMENT_OPERATORS = ("<<<", "<<-", "<<")
+HERE_STRING_OPERATOR = "<<<"
+TAB_STRIPPING_OPERATOR = "<<-"
+DELIMITER_QUOTING = re.compile(r"[\"'\\]")
+LINE_CONTINUING_OPERATORS = ("&&", "||", "|&", "|")
+UNQUOTED_BLANKS = " \t"
 SUBSTITUTION_MARK = "\0{}\0"
 SUBSTITUTION_PATTERN = re.compile("\0([0-9]+)\0")
 SCOPE_OPENS = "scope opens"
@@ -234,9 +243,25 @@ class Segment(NamedTuple):
     words: List[str]
     opens: int
     closes: int
+    runs: bool
 
 
-Events = Tuple[Union[str, Tuple[str, ...]], ...]
+class Command(NamedTuple):
+    words: Tuple[str, ...]
+    runs: bool
+
+
+class Hidden(NamedTuple):
+    text: str
+    inner: Optional[str]
+
+
+class HereDocument(NamedTuple):
+    delimiter: str
+    strips_tabs: bool
+
+
+Events = Tuple[Union[str, Command], ...]
 
 
 class EnvironmentWalk(NamedTuple):
@@ -560,15 +585,41 @@ def segments_of(tokens: List[str]) -> List[List[str]]:
 
 
 def shell_segments(command: str) -> List[Segment]:
+    return flattened(shell_events(command))
+
+
+def shell_events(command: str) -> Events:
     hidden, substitutions = substitutions_hidden(command)
-    tokens = [piece for token in tokens_of(hidden) for piece in operator_pieces(token)]
-    segments = flattened(shell_list(tokens, 0, frozenset())[0])
-    return [segment._replace(words=[restored(word, substitutions) for word in segment.words]) for segment in segments]
+    tokens = [piece for token in shell_tokens(hidden) for piece in operator_pieces(token)]
+    events = shell_list(tokens, 0, frozenset())[0]
+    return tuple(expanded for event in events for expanded in substituted(event, substitutions))
 
 
-def substitutions_hidden(command: str) -> Tuple[str, Tuple[str, ...]]:
+def shell_tokens(command: str) -> List[str]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def substituted(event: Union[str, Command], substitutions: Tuple[Hidden, ...]) -> Events:
+    if isinstance(event, str):
+        return (event,)
+    run_first = tuple(
+        inner_event
+        for word in event.words
+        for number in SUBSTITUTION_PATTERN.findall(word)
+        if substitutions[int(number)].inner is not None
+        for inner_event in own_shell(shell_events(substitutions[int(number)].inner or ""))
+    )
+    words = tuple(restored(word, substitutions) for word in event.words)
+    return (*(run_first if event.runs else defined(run_first)), event._replace(words=words))
+
+
+def substitutions_hidden(command: str) -> Tuple[str, Tuple[Hidden, ...]]:
     kept = ""
-    substitutions: Tuple[str, ...] = ()
+    substitutions: Tuple[Hidden, ...] = ()
+    here_documents: Tuple[HereDocument, ...] = ()
     quote = ""
     index = 0
     while index < len(command):
@@ -576,13 +627,31 @@ def substitutions_hidden(command: str) -> Tuple[str, Tuple[str, ...]]:
         end = substitution_end(command, index) if quote != "'" else None
         if end is not None:
             kept += SUBSTITUTION_MARK.format(len(substitutions))
-            substitutions = (*substitutions, command[index:end])
+            substitutions = (*substitutions, substitution(command[index:end]))
             index = end
             continue
+        if not quote and character == "#" and starts_word(kept):
+            index = line_end(command, index)
+            continue
+        if not quote and character == "\n":
+            kept += " " if kept.rstrip(UNQUOTED_BLANKS).endswith(LINE_CONTINUING_OPERATORS) else " ; "
+            index, here_documents = here_documents_skipped(command, index + 1, here_documents), ()
+            continue
+        operator = next((name for name in HERE_DOCUMENT_OPERATORS if command.startswith(name, index)), None)
+        if not quote and operator is not None:
+            if operator != HERE_STRING_OPERATOR:
+                document = here_document(command, index + len(operator), operator == TAB_STRIPPING_OPERATOR)
+                here_documents = (*here_documents, document)
+            kept += operator
+            index += len(operator)
+            continue
         literal = command[index + 1 : index + 2] if character == "\\" and quote != "'" else ""
+        if literal == "\n":
+            index += 2
+            continue
         if literal in PUNCTUATION or (quote and character in PUNCTUATION):
             kept += SUBSTITUTION_MARK.format(len(substitutions))
-            substitutions = (*substitutions, literal or character)
+            substitutions = (*substitutions, Hidden(literal or character, None))
             index += 2 if literal else 1
             continue
         if literal:
@@ -594,6 +663,44 @@ def substitutions_hidden(command: str) -> Tuple[str, Tuple[str, ...]]:
         kept += character
         index += 1
     return kept, substitutions
+
+
+def substitution(text: str) -> Hidden:
+    if text.startswith("`"):
+        return Hidden(text, BACKTICK_ESCAPES.sub(r"\1", text[1:-1]))
+    if text.startswith(ARITHMETIC_OPENER) and text.endswith(ARITHMETIC_CLOSER):
+        return Hidden(text, None)
+    return Hidden(text, text[2:-1])
+
+
+def starts_word(kept: str) -> bool:
+    return not kept or kept[-1] in UNQUOTED_BLANKS or kept[-1] in PUNCTUATION
+
+
+def line_end(command: str, index: int) -> int:
+    end = command.find("\n", index)
+    return len(command) if end < 0 else end
+
+
+def here_document(command: str, index: int, strips_tabs: bool) -> HereDocument:
+    start = index
+    while start < len(command) and command[start] in UNQUOTED_BLANKS:
+        start += 1
+    end = start
+    while end < len(command) and not command[end].isspace() and command[end] not in PUNCTUATION:
+        end += 1
+    return HereDocument(DELIMITER_QUOTING.sub("", command[start:end]), strips_tabs)
+
+
+def here_documents_skipped(command: str, index: int, documents: Tuple[HereDocument, ...]) -> int:
+    for document in documents:
+        while index < len(command):
+            end = line_end(command, index)
+            line = command[index:end]
+            index = end + 1
+            if (line.lstrip("\t") if document.strips_tabs else line) == document.delimiter:
+                break
+    return min(index, len(command))
 
 
 def substitution_end(command: str, index: int) -> Optional[int]:
@@ -629,8 +736,8 @@ def matching_close(command: str, opening: int) -> Optional[int]:
     return None
 
 
-def restored(token: str, substitutions: Tuple[str, ...]) -> str:
-    return SUBSTITUTION_PATTERN.sub(lambda found: substitutions[int(found.group(1))], token)
+def restored(token: str, substitutions: Tuple[Hidden, ...]) -> str:
+    return SUBSTITUTION_PATTERN.sub(lambda found: substitutions[int(found.group(1))].text, token)
 
 
 def operator_pieces(token: str) -> List[str]:
@@ -648,8 +755,8 @@ def flattened(events: Events) -> List[Segment]:
     for event in events:
         if event == SCOPE_OPENS:
             pending += 1
-        elif event != SCOPE_CLOSES:
-            segments, pending = (*segments, Segment(list(event), pending, 0)), 0
+        elif isinstance(event, Command):
+            segments, pending = (*segments, Segment(list(event.words), pending, 0, event.runs)), 0
         elif pending:
             pending -= 1
         else:
@@ -660,6 +767,10 @@ def flattened(events: Events) -> List[Segment]:
 
 def own_shell(events: Events) -> Events:
     return (SCOPE_OPENS, *events, SCOPE_CLOSES)
+
+
+def defined(events: Events) -> Events:
+    return tuple(event._replace(runs=False) if isinstance(event, Command) else event for event in events)
 
 
 def shell_list(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tuple[Events, int]:
@@ -714,8 +825,8 @@ def shell_command(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tup
     if word == "function":
         name_end = index + 2
         body_start = name_end + 2 if tokens[name_end : name_end + 2] == ["(", ")"] else name_end
-        body, index = shell_command(tokens, body_start, closers)
-        return own_shell(body), index
+        body, index = shell_command(tokens, past_separators(tokens, body_start), closers)
+        return own_shell(defined(body)), index
     return shell_simple(tokens, index, closers)
 
 
@@ -727,9 +838,9 @@ def shell_simple(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tupl
             continue
         words, index = (*words, tokens[index]), index + 1
     if len(words) == 1 and tokens[index : index + 2] == ["(", ")"]:
-        body, index = shell_command(tokens, index + 2, closers)
-        return own_shell(body), index
-    return ((words,) if words else ()), index
+        body, index = shell_command(tokens, past_separators(tokens, index + 2), closers)
+        return own_shell(defined(body)), index
+    return ((Command(words, True),) if words else ()), index
 
 
 def shell_case(tokens: List[str], index: int) -> Tuple[Events, int]:
@@ -741,6 +852,12 @@ def shell_case(tokens: List[str], index: int) -> Tuple[Events, int]:
         body, index = shell_list(tokens, past(tokens, index, ")"), CASE_ITEM_CLOSERS)
         events = (*events, *body)
     return events, after_redirections(tokens, skipped(tokens, index, "esac"))
+
+
+def past_separators(tokens: List[str], index: int) -> int:
+    while index < len(tokens) and tokens[index] in LIST_SEPARATORS:
+        index += 1
+    return index
 
 
 def past(tokens: List[str], index: int, word: str) -> int:
@@ -807,7 +924,7 @@ def environment_walk(segments: List[Segment], environments: Environments) -> Env
     for position, segment in enumerate(segments):
         enclosing = (*enclosing, *[(here, activated)] * segment.opens)
         known = (*known, Place(frozenset(current), here))
-        words = program_words(segment.words)
+        words = program_words(segment.words) if segment.runs else []
         program, arguments = (words[0], words[1:]) if words else ("", [])
         if program == "cd":
             here = folder_entered(here, arguments, position)

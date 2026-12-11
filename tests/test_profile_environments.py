@@ -219,6 +219,87 @@ class ProfileEnvironmentTest(unittest.TestCase):
         self.assert_one_pip_problem(backgrounded, backgrounded_install)
         self.assertEqual(of_kind(backgrounded, "command"), [], backgrounded)
 
+    def test_runs_each_line_of_a_command_as_its_own_command(self):
+        two_lines = "python3 -m venv .venv\n.venv/bin/pip install -e ."
+        faulty = (
+            two_lines,
+            "python3 -m venv .venv &&\n.venv/bin/pip install -e .",
+            "python3 -m venv .venv \\\n  && .venv/bin/pip install -e .",
+            "# make the environment\npython3 -m venv .venv  # at the root\n.venv/bin/pip install -e .",
+            "cat > notes.txt <<EOF\nscripts/missing.sh\nEOF\npython3 -m venv .venv\n.venv/bin/pip install -e .",
+            "cat > notes.txt <<-'END'\n\tscripts/missing.sh\n\tEND\npython3 -m venv .venv\n.venv/bin/pip install -e .",
+        )
+        for setup in faulty:
+            _, problems = checked(self, setup={"command": setup})
+            with self.subTest(setup=setup):
+                self.assert_one_pip_problem(problems, setup)
+                self.assertEqual(of_kind(problems, "command"), [], problems)
+
+        _, next_line = checked(
+            self,
+            setup={"command": "python3 -m venv --upgrade-deps .venv\ncd tools"},
+            suite={"command": "tools/bin/lint", "junit": None},
+        )
+        _, swallowed = checked(
+            self, setup={"command": two_lines}, suite={"command": "install/bin/run-tests", "junit": None}
+        )
+        _, missing_line = checked(self, setup={"command": "true\n./scripts/missing.sh"})
+        _, quoted_line = checked(self, setup={"command": 'python3 -c "import sys\nprint(sys.version)"'})
+        self.assert_command_problem_naming(next_line, "tools/bin/lint")
+        self.assert_command_problem_naming(swallowed, "install/bin/run-tests")
+        self.assert_command_problem_naming(missing_line, "./scripts/missing.sh")
+        self.assertEqual(quoted_line, [])
+
+    def test_checks_the_programs_a_substitution_runs(self):
+        reported = (
+            ("TESTS=$(scripts/list-tests.sh) && python3 -m unittest $TESTS", "scripts/list-tests.sh"),
+            ("python3 -m unittest $(cat tests/list.txt | scripts/filter.sh)", "scripts/filter.sh"),
+            ("python3 -m unittest `scripts/list-tests.sh`", "scripts/list-tests.sh"),
+            ("diff <(scripts/expected.sh) README.md", "scripts/expected.sh"),
+            ('echo "$(scripts/version.sh)" && python3 -m unittest discover', "scripts/version.sh"),
+            ("echo $(echo $(scripts/inner.sh))", "scripts/inner.sh"),
+        )
+        resolved = (
+            "echo $((1 + 2)) && python3 -m unittest discover",
+            "echo $(git rev-parse HEAD) && python3 -m unittest discover",
+            "echo '$(scripts/missing.sh)' && python3 -m unittest discover",
+        )
+
+        for suite_command, program in reported:
+            _, problems = checked(
+                self, setup={"command": "git submodule update --init"}, suite={"command": suite_command, "junit": None}
+            )
+            with self.subTest(suite=suite_command):
+                self.assert_command_problem_naming(problems, program)
+        for suite_command in resolved:
+            _, problems = checked(
+                self, setup={"command": "git submodule update --init"}, suite={"command": suite_command, "junit": None}
+            )
+            with self.subTest(suite=suite_command):
+                self.assertEqual(problems, [])
+
+    def test_reads_a_function_body_as_defined_and_not_run(self):
+        root_suite = ".venv/bin/python -m unittest discover"
+        uncalled = (
+            "make_env() { python3 -m venv --upgrade-deps .venv; }; true",
+            "function bootstrap { python3 -m venv --upgrade-deps .venv; }",
+            "bootstrap() { python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/pip install -e .; }",
+        )
+        for setup in uncalled:
+            _, problems = checked(self, setup={"command": setup}, suite={"command": root_suite, "junit": None})
+            with self.subTest(setup=setup):
+                self.assert_command_problem_naming(problems, ".venv/bin/python")
+                self.assertEqual(of_kind(problems, "pip"), [], problems)
+
+        _, body_program = checked(self, setup={"command": "helper() { scripts/missing.sh; }; true"})
+        _, body_cd = checked(
+            self,
+            setup={"command": "enter() { cd backend; }; python3 -m venv --upgrade-deps .venv"},
+            suite={"command": root_suite, "junit": None},
+        )
+        self.assert_command_problem_naming(body_program, "scripts/missing.sh")
+        self.assertEqual(body_cd, [])
+
     def test_keeps_reading_installs_after_a_cd_to_a_folder_it_cannot_name(self):
         for target in ('"api server"', "sdk+cli", '"$PWD"', "~/work", "-", ""):
             setup = "cd {} && python3 -m venv .venv && .venv/bin/pip install -e .".format(target)

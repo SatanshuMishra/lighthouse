@@ -4,6 +4,7 @@
 
 - `lighthouse profile check` reports a problem of kind `pip` for a recorded command that installs into a virtual environment Python's venv module created before upgrading pip there, and resolves the programs of the environment the setup creates, so a fresh checkout no longer reports `.venv/bin/pip` as a missing program. The setup lighthouse:init wrote for a pyproject-only project, `python3 -m venv .venv && .venv/bin/pip install -e .`, failed under Python 3.9.6, whose venv bundles pip 21.2.4, so the pipeline's 3.9 suite could not run, and the check passed it.
 - lighthouse:init writes, and lighthouse:doctor repairs to, a setup that upgrades pip in the environment before installing, such as `python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -e .`, so the setup installs the project under every Python version the project declares.
+- lighthouse:test states that `--no-pr` alone adds no `reason` to the verdict line, since no pull request is due.
 
 ## 0.10.1
 
