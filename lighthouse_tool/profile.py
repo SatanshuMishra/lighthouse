@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import ExitStack
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 from lighthouse_tool import credentials, noninteractive, process_tree, suite, wait
 from lighthouse_tool import repo as repository
@@ -71,7 +71,23 @@ WORKFLOW_SUFFIXES = (".yml", ".yaml")
 SEGMENT_SEPARATORS = frozenset(["&&", "||", ";", ";;", "|", "|&", "&"])
 GROUPING_TOKENS = frozenset(["(", ")", "((", "))"])
 PIPELINE_SEPARATORS = frozenset(["|", "|&"])
-ASYNCHRONOUS_SEPARATORS = frozenset([*PIPELINE_SEPARATORS, "&"])
+AND_OR_OPERATORS = frozenset(["&&", "||"])
+CASE_TERMINATORS = frozenset([";;", ";&", ";;&"])
+CASE_ITEM_CLOSERS = frozenset([*CASE_TERMINATORS, "esac"])
+LIST_SEPARATORS = frozenset([";", "&", *CASE_TERMINATORS])
+CONTROL_OPERATORS = frozenset([*LIST_SEPARATORS, *AND_OR_OPERATORS, *PIPELINE_SEPARATORS, "(", ")"])
+SHELL_OPERATORS = (
+    ";;&", "&>>", "<<<", "<<-", "&&", "||", ";;", ";&", "|&", "&>", ">>", "<<", "<&", ">&", "<>", ">|",
+    "(", ")", ";", "&", "|", "<", ">",
+)
+COMMAND_PREFIXES = frozenset(["!", "time", "then", "else", "elif", "do"])
+GROUP_CLOSERS = {"{": "}", "if": "fi", "while": "done", "until": "done"}
+LOOP_KEYWORDS = frozenset(["for", "select"])
+PROCESS_SUBSTITUTIONS = ("<(", ">(")
+SUBSTITUTION_MARK = "\0{}\0"
+SUBSTITUTION_PATTERN = re.compile("\0([0-9]+)\0")
+SCOPE_OPENS = "scope opens"
+SCOPE_CLOSES = "scope closes"
 PUNCTUATION = frozenset("();<>|&")
 SHELL_BUILTINS = frozenset(
     [
@@ -218,7 +234,9 @@ class Segment(NamedTuple):
     words: List[str]
     opens: int
     closes: int
-    keeps_folder: bool
+
+
+Events = Tuple[Union[str, Tuple[str, ...]], ...]
 
 
 class EnvironmentWalk(NamedTuple):
@@ -527,40 +545,216 @@ def is_redirection(token: str) -> bool:
 
 
 def segments_of(tokens: List[str]) -> List[List[str]]:
-    return [segment.words for segment in scoped_segments(tokens)]
-
-
-def scoped_segments(tokens: List[str]) -> List[Segment]:
-    finished: Tuple[Segment, ...] = ()
-    words: Tuple[str, ...] = ()
-    opens = closes = 0
-    before = ""
+    segments: List[List[str]] = [[]]
     skip_next = False
     for token in tokens:
         if skip_next:
             skip_next = False
         elif token in SEGMENT_SEPARATORS:
-            finished = (*finished, segment_between(words, opens, closes, before, token))
-            words, opens, closes, before = (), 0, 0, token
+            segments = [*segments, []]
         elif is_redirection(token):
             skip_next = True
-        elif token in GROUPING_TOKENS and token.startswith(")") and not words and not opens and finished:
-            last = finished[-1]
-            finished = (*finished[:-1], last._replace(closes=last.closes + token.count(")")))
+        elif token not in GROUPING_TOKENS:
+            segments = [*segments[:-1], [*segments[-1], token]]
+    return [segment for segment in segments if segment]
+
+
+def shell_segments(command: str) -> List[Segment]:
+    hidden, substitutions = substitutions_hidden(command)
+    tokens = [piece for token in tokens_of(hidden) for piece in operator_pieces(token)]
+    segments = flattened(shell_list(tokens, 0, frozenset())[0])
+    return [segment._replace(words=[restored(word, substitutions) for word in segment.words]) for segment in segments]
+
+
+def substitutions_hidden(command: str) -> Tuple[str, Tuple[str, ...]]:
+    kept = ""
+    substitutions: Tuple[str, ...] = ()
+    quote = ""
+    index = 0
+    while index < len(command):
+        character = command[index]
+        end = substitution_end(command, index) if quote != "'" else None
+        if end is not None:
+            kept += SUBSTITUTION_MARK.format(len(substitutions))
+            substitutions = (*substitutions, command[index:end])
+            index = end
+            continue
+        literal = command[index + 1 : index + 2] if character == "\\" and quote != "'" else ""
+        if literal in PUNCTUATION or (quote and character in PUNCTUATION):
+            kept += SUBSTITUTION_MARK.format(len(substitutions))
+            substitutions = (*substitutions, literal or character)
+            index += 2 if literal else 1
+            continue
+        if literal:
+            kept += command[index : index + 2]
+            index += 2
+            continue
+        if character in "'\"" and quote in ("", character):
+            quote = "" if quote else character
+        kept += character
+        index += 1
+    return kept, substitutions
+
+
+def substitution_end(command: str, index: int) -> Optional[int]:
+    opener = command[index : index + 2]
+    if opener == "$(" or opener in PROCESS_SUBSTITUTIONS:
+        close = matching_close(command, index + 1)
+        return close + 1 if close is not None else None
+    if command[index] == "`":
+        close = command.find("`", index + 1)
+        while close > 0 and command[close - 1] == "\\":
+            close = command.find("`", close + 1)
+        return close + 1 if close > 0 else None
+    return None
+
+
+def matching_close(command: str, opening: int) -> Optional[int]:
+    depth = 0
+    quote = ""
+    index = opening
+    while index < len(command):
+        character = command[index]
+        if quote == "'":
+            quote = "" if character == "'" else quote
+        elif character == "\\":
+            index += 1
+        elif character in "'\"" and quote in ("", character):
+            quote = "" if quote else character
+        elif not quote and character in "()":
+            depth += 1 if character == "(" else -1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def restored(token: str, substitutions: Tuple[str, ...]) -> str:
+    return SUBSTITUTION_PATTERN.sub(lambda found: substitutions[int(found.group(1))], token)
+
+
+def operator_pieces(token: str) -> List[str]:
+    if not token:
+        return []
+    if not set(token) <= PUNCTUATION:
+        return [token]
+    operator = next(candidate for candidate in SHELL_OPERATORS if token.startswith(candidate))
+    return [operator, *operator_pieces(token[len(operator) :])]
+
+
+def flattened(events: Events) -> List[Segment]:
+    segments: Tuple[Segment, ...] = ()
+    pending = 0
+    for event in events:
+        if event == SCOPE_OPENS:
+            pending += 1
+        elif event != SCOPE_CLOSES:
+            segments, pending = (*segments, Segment(list(event), pending, 0)), 0
+        elif pending:
+            pending -= 1
         else:
-            opens, closes = opens + grouping(token, "("), closes + grouping(token, ")")
-            words = words if token in GROUPING_TOKENS else (*words, token)
-    finished = (*finished, segment_between(words, opens, closes, before, ""))
-    return [segment for segment in finished if segment.words]
+            last = segments[-1]
+            segments = (*segments[:-1], last._replace(closes=last.closes + 1))
+    return list(segments)
 
 
-def grouping(token: str, parenthesis: str) -> int:
-    return token.count(parenthesis) if set(token) <= PUNCTUATION else 0
+def own_shell(events: Events) -> Events:
+    return (SCOPE_OPENS, *events, SCOPE_CLOSES)
 
 
-def segment_between(words: Tuple[str, ...], opens: int, closes: int, before: str, after: str) -> Segment:
-    in_own_shell = before in PIPELINE_SEPARATORS or after in ASYNCHRONOUS_SEPARATORS
-    return Segment(list(words), opens, closes, not in_own_shell)
+def shell_list(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tuple[Events, int]:
+    events: Events = ()
+    while index < len(tokens) and tokens[index] not in closers:
+        if tokens[index] in LIST_SEPARATORS:
+            index += 1
+            continue
+        and_or, after = shell_and_or(tokens, index, closers)
+        backgrounded = after < len(tokens) and tokens[after] == "&"
+        events = (*events, *(own_shell(and_or) if backgrounded else and_or))
+        index = after if after > index else after + 1
+    return events, index
+
+
+def shell_and_or(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tuple[Events, int]:
+    events, index = shell_pipeline(tokens, index, closers)
+    while index < len(tokens) and tokens[index] in AND_OR_OPERATORS:
+        following, index = shell_pipeline(tokens, index + 1, closers)
+        events = (*events, *following)
+    return events, index
+
+
+def shell_pipeline(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tuple[Events, int]:
+    first, index = shell_command(tokens, index, closers)
+    elements = (first,)
+    while index < len(tokens) and tokens[index] in PIPELINE_SEPARATORS:
+        following, index = shell_command(tokens, index + 1, closers)
+        elements = (*elements, following)
+    if len(elements) == 1:
+        return first, index
+    return tuple(event for element in elements for event in own_shell(element)), index
+
+
+def shell_command(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tuple[Events, int]:
+    word = tokens[index] if index < len(tokens) else ""
+    if word in closers or word in LIST_SEPARATORS:
+        return (), index
+    if word in COMMAND_PREFIXES:
+        return shell_command(tokens, index + 1, closers)
+    if word == "(":
+        inner, index = shell_list(tokens, index + 1, frozenset([")"]))
+        return own_shell(inner), after_redirections(tokens, skipped(tokens, index, ")"))
+    if word in GROUP_CLOSERS:
+        inner, index = shell_list(tokens, index + 1, frozenset([GROUP_CLOSERS[word]]))
+        return inner, after_redirections(tokens, skipped(tokens, index, GROUP_CLOSERS[word]))
+    if word in LOOP_KEYWORDS:
+        inner, index = shell_list(tokens, past(tokens, index, "do"), frozenset(["done"]))
+        return inner, after_redirections(tokens, skipped(tokens, index, "done"))
+    if word == "case":
+        return shell_case(tokens, past(tokens, index, "in"))
+    if word == "function":
+        name_end = index + 2
+        body_start = name_end + 2 if tokens[name_end : name_end + 2] == ["(", ")"] else name_end
+        body, index = shell_command(tokens, body_start, closers)
+        return own_shell(body), index
+    return shell_simple(tokens, index, closers)
+
+
+def shell_simple(tokens: List[str], index: int, closers: FrozenSet[str]) -> Tuple[Events, int]:
+    words: Tuple[str, ...] = ()
+    while index < len(tokens) and tokens[index] not in CONTROL_OPERATORS:
+        if is_redirection(tokens[index]):
+            index += 2
+            continue
+        words, index = (*words, tokens[index]), index + 1
+    if len(words) == 1 and tokens[index : index + 2] == ["(", ")"]:
+        body, index = shell_command(tokens, index + 2, closers)
+        return own_shell(body), index
+    return ((words,) if words else ()), index
+
+
+def shell_case(tokens: List[str], index: int) -> Tuple[Events, int]:
+    events: Events = ()
+    while index < len(tokens) and tokens[index] != "esac":
+        if tokens[index] in CASE_TERMINATORS or tokens[index] in LIST_SEPARATORS:
+            index += 1
+            continue
+        body, index = shell_list(tokens, past(tokens, index, ")"), CASE_ITEM_CLOSERS)
+        events = (*events, *body)
+    return events, after_redirections(tokens, skipped(tokens, index, "esac"))
+
+
+def past(tokens: List[str], index: int, word: str) -> int:
+    return tokens.index(word, index) + 1 if word in tokens[index:] else len(tokens)
+
+
+def skipped(tokens: List[str], index: int, word: str) -> int:
+    return index + 1 if index < len(tokens) and tokens[index] == word else index
+
+
+def after_redirections(tokens: List[str], index: int) -> int:
+    while index < len(tokens) and is_redirection(tokens[index]):
+        index += 2
+    return index
 
 
 def setup_command(profile: Dict[str, Any]) -> Optional[str]:
@@ -597,10 +791,10 @@ def pip_problems(profile: Dict[str, Any]) -> List[Problem]:
 
 def walked(command: str, environments: Environments) -> EnvironmentWalk:
     try:
-        tokens = tokens_of(command)
+        segments = shell_segments(command)
     except ValueError:
         return EnvironmentWalk(dict(environments), (), ())
-    return environment_walk(scoped_segments(tokens), environments)
+    return environment_walk(segments, environments)
 
 
 def environment_walk(segments: List[Segment], environments: Environments) -> EnvironmentWalk:
@@ -616,10 +810,10 @@ def environment_walk(segments: List[Segment], environments: Environments) -> Env
         words = program_words(segment.words)
         program, arguments = (words[0], words[1:]) if words else ("", [])
         if program == "cd":
-            here = folder_entered(here, arguments, position) if segment.keeps_folder else here
+            here = folder_entered(here, arguments, position)
         elif program:
             current = {**current, **created_environments(program, arguments, here)}
-            activated = (activated_environment(program, arguments, here) if segment.keeps_folder else None) or activated
+            activated = activated_environment(program, arguments, here) or activated
             install = pip_install(program, arguments, activated, here)
             if install is not None and install.folder in current:
                 if upgrades_pip(install.arguments):
@@ -787,10 +981,9 @@ def python_module(arguments: List[str]) -> Optional[List[str]]:
 
 def command_fault(root: str, command: str, environments: Optional[Environments] = None) -> Optional[str]:
     try:
-        tokens = tokens_of(command)
+        scoped = shell_segments(command)
     except ValueError as error:
         return "it cannot be parsed: {}".format(error)
-    scoped = scoped_segments(tokens)
     segments = [segment.words for segment in scoped]
     known = (
         environment_walk(scoped, environments).known

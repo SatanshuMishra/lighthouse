@@ -174,6 +174,51 @@ class ProfileEnvironmentTest(unittest.TestCase):
         self.assertEqual(piped, [])
         self.assertEqual(of_kind(activation, "pip"), [], activation)
 
+    def test_reads_how_far_a_cd_reaches_from_the_shell_structure_around_it(self):
+        upgrade = " && .venv/bin/python -m pip install --upgrade pip"
+        root_suite = ".venv/bin/python -m unittest discover"
+        backend_suite = "backend/.venv/bin/python -m unittest discover"
+        reported = (
+            ("cd $(git rev-parse --show-toplevel)/backend && python3 -m venv .venv" + upgrade, root_suite, ".venv/bin/python"),
+            ("cd $(mktemp -d) && python3 -m venv .venv" + upgrade, root_suite, ".venv/bin/python"),
+            ("cd backend && true & wait; python3 -m venv .venv" + upgrade, backend_suite, "backend/.venv/bin/python"),
+            ("{ cd backend && true; } | cat; python3 -m venv .venv" + upgrade, backend_suite, "backend/.venv/bin/python"),
+            ("{ cd backend; } | cat; python3 -m venv .venv" + upgrade, backend_suite, "backend/.venv/bin/python"),
+            (
+                "(case x in a) true;; esac; cd backend; true) && python3 -m venv .venv" + upgrade,
+                backend_suite,
+                "backend/.venv/bin/python",
+            ),
+            ("{ cd backend; } && python3 -m venv .venv" + upgrade, root_suite, ".venv/bin/python"),
+            ("(cd backend && python3 -m venv .venv)&& backend/.venv/bin/pip install -e .", "backend/bin/run-tests", "backend/bin/run-tests"),
+        )
+        resolved = (
+            ("cd backend && true & python3 -m venv .venv" + upgrade + "; wait", root_suite),
+            ("echo $(cd backend; pwd) && python3 -m venv .venv" + upgrade, root_suite),
+            ('echo "$(cd backend && pwd)" && python3 -m venv .venv' + upgrade, root_suite),
+            ("while false; do cd backend; done | cat; python3 -m venv .venv" + upgrade, root_suite),
+            ("cd backend && python3 -m venv .venv" + upgrade + " & wait", backend_suite),
+            ("{ cd backend; } && python3 -m venv .venv" + upgrade, backend_suite),
+            ("if true; then cd backend; fi && python3 -m venv .venv" + upgrade, backend_suite),
+        )
+
+        for setup, suite_command, program in reported:
+            _, problems = checked(self, setup={"command": setup}, suite={"command": suite_command, "junit": None})
+            with self.subTest(setup=setup):
+                self.assert_command_problem_naming(problems, program)
+        for setup, suite_command in resolved:
+            _, problems = checked(self, setup={"command": setup}, suite={"command": suite_command, "junit": None})
+            with self.subTest(setup=setup):
+                self.assertEqual(problems, [])
+
+        glued_semicolon = "(cd backend && python3 -m venv .venv); .venv/bin/pip install -e ."
+        backgrounded_install = "cd backend && python3 -m venv .venv && .venv/bin/pip install -e . & wait"
+        _, glued = checked(self, setup={"command": glued_semicolon})
+        _, backgrounded = checked(self, setup={"command": backgrounded_install})
+        self.assert_command_problem_naming(glued, ".venv/bin/pip")
+        self.assert_one_pip_problem(backgrounded, backgrounded_install)
+        self.assertEqual(of_kind(backgrounded, "command"), [], backgrounded)
+
     def test_keeps_reading_installs_after_a_cd_to_a_folder_it_cannot_name(self):
         for target in ('"api server"', "sdk+cli", '"$PWD"', "~/work", "-", ""):
             setup = "cd {} && python3 -m venv .venv && .venv/bin/pip install -e .".format(target)
