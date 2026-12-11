@@ -119,10 +119,73 @@ ENVIRONMENT_PIP = re.compile(r"^pip(?:3(?:\.\d+)?)?$")
 PIP_REQUIREMENT = re.compile(r"^pip\s*(?:[<>=!~].*)?$", re.IGNORECASE)
 BARE_PYTHONS = frozenset(["python", "python3"])
 ACTIVATE_PROGRAMS = frozenset([".", "source"])
-PIP_UPGRADE_OPTIONS = frozenset(["--upgrade", "-U"])
+PIP_UPGRADE_LONG = "--upgrade"
+PIP_UPGRADE_SHORT = "U"
+PIP_GENERAL_VALUE_OPTIONS = frozenset(
+    [
+        "--python",
+        "--log",
+        "--log-file",
+        "--local-log",
+        "--keyring-provider",
+        "--proxy",
+        "--retries",
+        "--resume-retries",
+        "--timeout",
+        "--exists-action",
+        "--trusted-host",
+        "--cert",
+        "--client-cert",
+        "--cache-dir",
+        "--use-feature",
+        "--use-deprecated",
+    ]
+)
+PIP_INSTALL_VALUE_OPTIONS = PIP_GENERAL_VALUE_OPTIONS | frozenset(
+    [
+        "--requirement",
+        "--constraint",
+        "--editable",
+        "--target",
+        "--platform",
+        "--python-version",
+        "--implementation",
+        "--abi",
+        "--root",
+        "--prefix",
+        "--src",
+        "--upgrade-strategy",
+        "--config-settings",
+        "--global-option",
+        "--no-binary",
+        "--only-binary",
+        "--progress-bar",
+        "--report",
+        "--index-url",
+        "--extra-index-url",
+        "--find-links",
+        "--group",
+    ]
+)
+PIP_INSTALL_SHORT_VALUES = frozenset("rcetifC")
 UPGRADE_DEPS_OPTION = "--upgrade-deps"
+VENV_PROMPT_OPTION = "--prompt"
+VENV_HELP_OPTIONS = frozenset(["-h", "--help"])
+VENV_LONG_OPTIONS = (
+    "--help",
+    "--system-site-packages",
+    "--symlinks",
+    "--copies",
+    "--clear",
+    "--upgrade",
+    "--without-pip",
+    VENV_PROMPT_OPTION,
+    UPGRADE_DEPS_OPTION,
+    "--without-scm-ignore-files",
+)
+REPOSITORY_ROOT = "."
 ENVIRONMENT_PROGRAMS = "bin"
-ACTIVATE_SCRIPT = "activate"
+ACTIVATE_SCRIPT = re.compile(r"^activate$")
 PIP_DETAIL = (
     "{command} installs into the virtual environment {folder} with the pip its interpreter bundled, which can be too "
     "old to install the project under a Python version the project supports, such as pip 21.2.4 in Python 3.9.6, "
@@ -133,14 +196,20 @@ PIP_DETAIL = (
 Environments = Mapping[str, bool]
 
 
+class Place(NamedTuple):
+    environments: FrozenSet[str]
+    folder: Optional[str]
+
+
 class EnvironmentWalk(NamedTuple):
     environments: Dict[str, bool]
     bundled: Tuple[str, ...]
-    known: Tuple[FrozenSet[str], ...]
+    known: Tuple[Place, ...]
 
 
 class PipInstall(NamedTuple):
     folder: str
+    spelled: str
     arguments: List[str]
 
 
@@ -490,38 +559,71 @@ def walked(command: str, environments: Environments) -> EnvironmentWalk:
 def environment_walk(segments: List[List[str]], environments: Environments) -> EnvironmentWalk:
     current = dict(environments)
     bundled: Tuple[str, ...] = ()
-    known: Tuple[FrozenSet[str], ...] = ()
-    activated: Optional[str] = None
+    known: Tuple[Place, ...] = ()
+    activated: Optional[PipInstall] = None
+    here: Optional[str] = REPOSITORY_ROOT
     for segment in segments:
-        known = (*known, frozenset(current))
+        known = (*known, Place(frozenset(current), here))
         words = program_words(segment)
-        if not words:
+        if not words or here is None:
             continue
         program, arguments = words[0], words[1:]
-        current = {**current, **created_environments(program, arguments)}
-        activated = activated_folder(program, arguments) or activated
-        install = pip_install(program, arguments, activated)
-        if install is None:
+        if program == "cd":
+            here = folder_entered(here, arguments)
             continue
-        folder = posixpath.normpath(install.folder)
-        if folder not in current:
+        current = {**current, **created_environments(program, arguments, here)}
+        activated = activated_environment(program, arguments, here) or activated
+        install = pip_install(program, arguments, activated, here)
+        if install is None or install.folder not in current:
             continue
         if upgrades_pip(install.arguments):
-            current = {**current, folder: True}
-        elif not current[folder]:
-            bundled = (*bundled, install.folder)
+            current = {**current, install.folder: True}
+        elif not current[install.folder]:
+            bundled = (*bundled, install.spelled)
     return EnvironmentWalk(current, bundled, known)
 
 
-def created_environments(program: str, arguments: List[str]) -> Dict[str, bool]:
+def from_root(here: str, path: str) -> str:
+    return posixpath.normpath(posixpath.join(here, path))
+
+
+def folder_entered(here: str, arguments: List[str]) -> Optional[str]:
+    if len(arguments) != 1 or not LITERAL_DIRECTORY.match(arguments[0]):
+        return None
+    return from_root(here, arguments[0])
+
+
+def created_environments(program: str, arguments: List[str], here: str) -> Dict[str, bool]:
     if not PYTHON_PROGRAM.match(posixpath.basename(program)):
         return {}
     module = python_module(arguments)
     if not module or module[0] != "venv":
         return {}
-    options = module[1:]
+    options = [venv_option(option) for option in module[1:]]
+    if VENV_HELP_OPTIONS.intersection(options):
+        return {}
     upgraded = UPGRADE_DEPS_OPTION in options
-    return {posixpath.normpath(folder): upgraded for folder in options if not folder.startswith("-")}
+    return {from_root(here, folder): upgraded for folder in venv_folders(options)}
+
+
+def venv_option(word: str) -> str:
+    if not word.startswith("--") or word == "--" or "=" in word:
+        return word
+    matches = [name for name in VENV_LONG_OPTIONS if name.startswith(word)]
+    return word if word in matches or len(matches) != 1 else matches[0]
+
+
+def venv_folders(options: List[str]) -> List[str]:
+    folders: List[str] = []
+    index = 0
+    while index < len(options):
+        option = options[index]
+        if option == "--":
+            return [*folders, *options[index + 1 :]]
+        if not option.startswith("-"):
+            folders = [*folders, option]
+        index += 2 if option == VENV_PROMPT_OPTION else 1
+    return folders
 
 
 def environment_folder(path: str, name_pattern: "re.Pattern") -> Optional[str]:
@@ -532,42 +634,87 @@ def environment_folder(path: str, name_pattern: "re.Pattern") -> Optional[str]:
     return folder
 
 
-def activated_folder(program: str, arguments: List[str]) -> Optional[str]:
+def activated_environment(program: str, arguments: List[str], here: str) -> Optional[PipInstall]:
     if program not in ACTIVATE_PROGRAMS or not arguments:
         return None
-    programs, name = posixpath.split(arguments[0])
-    folder, holder = posixpath.split(programs)
-    return folder if folder and holder == ENVIRONMENT_PROGRAMS and name == ACTIVATE_SCRIPT else None
+    folder = environment_folder(arguments[0], ACTIVATE_SCRIPT)
+    return PipInstall(from_root(here, folder), folder, []) if folder is not None else None
 
 
-def pip_install(program: str, arguments: List[str], activated: Optional[str]) -> Optional[PipInstall]:
+def pip_install(
+    program: str, arguments: List[str], activated: Optional[PipInstall], here: str
+) -> Optional[PipInstall]:
     if "/" in program:
-        return environment_pip_install(program, arguments)
+        return environment_pip_install(program, arguments, here)
     if activated is None:
         return None
-    if ENVIRONMENT_PIP.match(program) and arguments[:1] == ["install"]:
-        return PipInstall(activated, arguments[1:])
-    if program in BARE_PYTHONS and arguments[:3] == ["-m", "pip", "install"]:
-        return PipInstall(activated, arguments[3:])
+    if ENVIRONMENT_PIP.match(program):
+        pip_arguments: Optional[List[str]] = arguments
+    elif program in BARE_PYTHONS:
+        pip_arguments = pip_module_arguments(arguments)
+    else:
+        pip_arguments = None
+    install = install_arguments(pip_arguments)
+    return activated._replace(arguments=install) if install is not None else None
+
+
+def environment_pip_install(program: str, arguments: List[str], here: str) -> Optional[PipInstall]:
+    pip_folder = environment_folder(program, ENVIRONMENT_PIP)
+    python_folder = environment_folder(program, ENVIRONMENT_PYTHON)
+    if pip_folder is not None:
+        folder, install = pip_folder, install_arguments(arguments)
+    elif python_folder is not None:
+        folder, install = python_folder, install_arguments(pip_module_arguments(arguments))
+    else:
+        return None
+    return PipInstall(from_root(here, folder), folder, install) if install is not None else None
+
+
+def pip_module_arguments(arguments: List[str]) -> Optional[List[str]]:
+    module = python_module(arguments)
+    return module[1:] if module and module[0] == "pip" else None
+
+
+def install_arguments(pip_arguments: Optional[List[str]]) -> Optional[List[str]]:
+    index = 0
+    while pip_arguments is not None and index < len(pip_arguments):
+        argument = pip_arguments[index]
+        if not argument.startswith("-"):
+            return pip_arguments[index + 1 :] if argument == "install" else None
+        index += option_width(argument, PIP_GENERAL_VALUE_OPTIONS, frozenset())
     return None
 
 
-def environment_pip_install(program: str, arguments: List[str]) -> Optional[PipInstall]:
-    pip_folder = environment_folder(program, ENVIRONMENT_PIP)
-    if pip_folder is not None:
-        return PipInstall(pip_folder, arguments[1:]) if arguments[:1] == ["install"] else None
-    python_folder = environment_folder(program, ENVIRONMENT_PYTHON)
-    if python_folder is None:
-        return None
-    module = python_module(arguments)
-    if module is None or module[:2] != ["pip", "install"]:
-        return None
-    return PipInstall(python_folder, module[2:])
+def option_width(argument: str, long_values: FrozenSet[str], short_values: FrozenSet[str]) -> int:
+    if argument.startswith("--"):
+        return 2 if argument in long_values else 1
+    letters = short_letters(argument, short_values)
+    return 2 if letters and letters[-1] in short_values and letters == argument[1:] else 1
+
+
+def short_letters(argument: str, short_values: FrozenSet[str]) -> str:
+    letters = argument[1:]
+    cut = next((position for position, letter in enumerate(letters) if letter in short_values), None)
+    return letters if cut is None else letters[: cut + 1]
 
 
 def upgrades_pip(arguments: List[str]) -> bool:
-    upgrading = any(argument in PIP_UPGRADE_OPTIONS for argument in arguments)
-    return upgrading and any(PIP_REQUIREMENT.match(argument) for argument in arguments)
+    upgrading = False
+    operands: List[str] = []
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "--":
+            operands = [*operands, *arguments[index + 1 :]]
+            break
+        if not argument.startswith("-") or argument == "-":
+            operands = [*operands, argument]
+            index += 1
+            continue
+        flags = short_letters(argument, PIP_INSTALL_SHORT_VALUES) if not argument.startswith("--") else ""
+        upgrading = upgrading or argument == PIP_UPGRADE_LONG or PIP_UPGRADE_SHORT in flags
+        index += option_width(argument, PIP_INSTALL_VALUE_OPTIONS, PIP_INSTALL_SHORT_VALUES)
+    return upgrading and any(PIP_REQUIREMENT.match(operand) for operand in operands)
 
 
 def python_module(arguments: List[str]) -> Optional[List[str]]:
@@ -590,7 +737,11 @@ def command_fault(root: str, command: str, environments: Optional[Environments] 
     except ValueError as error:
         return "it cannot be parsed: {}".format(error)
     segments = segments_of(tokens)
-    known = environment_walk(segments, environments).known if environments is not None else (frozenset(),) * len(segments)
+    known = (
+        environment_walk(segments, environments).known
+        if environments is not None
+        else (Place(frozenset(), REPOSITORY_ROOT),) * len(segments)
+    )
     programs = [(words, here) for words, here in zip((program_words(segment) for segment in segments), known) if words]
     if not programs:
         return "it names no program"
@@ -629,9 +780,9 @@ def exists_in_any(folders: List[str], path: str) -> bool:
 
 
 def segment_fault(
-    folders: List[str], program: str, arguments: List[str], environments: FrozenSet[str] = frozenset()
+    folders: List[str], program: str, arguments: List[str], place: Place = Place(frozenset(), REPOSITORY_ROOT)
 ) -> Optional[str]:
-    if not program_resolves(folders, program, environments):
+    if not program_resolves(folders, program, place):
         return "program {} is not a shell builtin, not on PATH and not an existing path".format(program)
     options = INTERPRETERS.get(posixpath.basename(program))
     script = script_argument(arguments, options) if options else None
@@ -640,15 +791,17 @@ def segment_fault(
     return None
 
 
-def program_resolves(folders: List[str], program: str, environments: FrozenSet[str] = frozenset()) -> bool:
+def program_resolves(folders: List[str], program: str, place: Place = Place(frozenset(), REPOSITORY_ROOT)) -> bool:
     if "/" in program:
-        return exists_in_any(folders, program) or in_environment_programs(program, environments)
+        return exists_in_any(folders, program) or in_environment_programs(program, place)
     return program in SHELL_BUILTINS or shutil.which(program) is not None or exists_in_any(folders, program)
 
 
-def in_environment_programs(program: str, environments: FrozenSet[str]) -> bool:
-    programs = posixpath.normpath(posixpath.dirname(program))
-    return any(programs == posixpath.join(folder, ENVIRONMENT_PROGRAMS) for folder in environments)
+def in_environment_programs(program: str, place: Place) -> bool:
+    if place.folder is None:
+        return False
+    programs = from_root(place.folder, posixpath.dirname(program))
+    return any(programs == posixpath.join(folder, ENVIRONMENT_PROGRAMS) for folder in place.environments)
 
 
 def script_argument(arguments: List[str], options: InterpreterOptions) -> Optional[str]:

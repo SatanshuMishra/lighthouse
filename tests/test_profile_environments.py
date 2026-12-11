@@ -114,6 +114,66 @@ class ProfileEnvironmentTest(unittest.TestCase):
             any("program .env/bin/python " in item["detail"] for item in of_kind(other_folder, "command")), other_folder
         )
 
+    def assert_command_problem_naming(self, problems, program):
+        commands = of_kind(problems, "command")
+        self.assertTrue(any("program {} ".format(program) in item["detail"] for item in commands), problems)
+
+    def test_keys_each_environment_by_the_folder_a_cd_entered(self):
+        backend_setup = (
+            "cd backend && python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip "
+            "&& .venv/bin/pip install -e ."
+        )
+        root_then_cd = "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && cd backend && .venv/bin/pip install -e ."
+        parent_install = "python3 -m venv .venv && cd backend && ../.venv/bin/pip install -e ."
+
+        _, from_root = checked(
+            self, setup={"command": backend_setup}, suite={"command": ".venv/bin/python -m unittest discover", "junit": None}
+        )
+        _, from_backend = checked(
+            self,
+            setup={"command": backend_setup},
+            suite={"command": "cd backend && .venv/bin/python -m unittest discover", "junit": None},
+        )
+        _, same_command = checked(self, setup={"command": root_then_cd})
+        _, through_parent = checked(self, setup={"command": parent_install})
+
+        self.assert_command_problem_naming(from_root, ".venv/bin/python")
+        self.assertEqual(of_kind(from_root, "pip"), [], from_root)
+        self.assertEqual(from_backend, [])
+        self.assert_command_problem_naming(same_command, ".venv/bin/pip")
+        self.assertEqual(of_kind(same_command, "pip"), [], same_command)
+        self.assert_one_pip_problem(through_parent, parent_install)
+        self.assertEqual(of_kind(through_parent, "command"), [], through_parent)
+
+    def test_reads_pip_options_before_the_install_and_combined_flags(self):
+        quiet_pip = "python3 -m venv .venv && .venv/bin/pip -q install -e ."
+        valued_python = "python3 -m venv .venv && .venv/bin/python -m pip --log pip.log install -e ."
+        activated = "python3 -m venv .venv && . .venv/bin/activate && pip --disable-pip-version-check install -e ."
+        combined_upgrade = "python3 -m venv .venv && .venv/bin/python -m pip install -qU pip && .venv/bin/pip install -e ."
+        requirements_named_pip = "python3 -m venv .venv && .venv/bin/pip install -U -r pip && .venv/bin/pip install -e ."
+
+        for faulty in (quiet_pip, valued_python, activated, requirements_named_pip):
+            _, problems = checked(self, setup={"command": faulty})
+            self.assert_one_pip_problem(problems, faulty)
+        _, upgraded = checked(self, setup={"command": combined_upgrade})
+        self.assertEqual(of_kind(upgraded, "pip"), [], upgraded)
+
+    def test_takes_no_venv_option_value_for_an_environment_folder(self):
+        upgrade = " && .venv/bin/python -m pip install --upgrade pip"
+        spaced = "python3 -m venv --prompt tools .venv" + upgrade
+        joined = "python3 -m venv --prompt=tools .venv" + upgrade
+        abbreviated = "python3 -m venv --prom tools .venv" + upgrade
+
+        for setup in (spaced, joined, abbreviated):
+            _, phantom = checked(
+                self, setup={"command": setup}, suite={"command": "tools/bin/python -m unittest discover", "junit": None}
+            )
+            _, real = checked(
+                self, setup={"command": setup}, suite={"command": ".venv/bin/python -m unittest discover", "junit": None}
+            )
+            self.assert_command_problem_naming(phantom, "tools/bin/python")
+            self.assertEqual(real, [], setup)
+
     def test_profile_check_command_exits_1_naming_the_pip_problem(self):
         work, _ = scratch.make_repo(self)
         scratch.write_profile(work, scratch.sample_profile(setup={"command": FAULTY_SETUP}))
