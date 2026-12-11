@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: active
-Updated: 2026-12-11T19:32:56.682Z
+Updated: 2026-12-11T19:40:30.757Z
 Next ids: c5 D1 R1 S1
 
 ## Goal
@@ -16,11 +16,11 @@ A profile lighthouse:init writes or lighthouse:doctor repairs installs the proje
 
 ## Where things stand
 
-Not started.
+interphase (unattended, bug pathway) is grounding slug profile-setup-interpreters; its decisions file, record and guard are in docs/specs/. Cause confirmed by probe: Xcode's Python 3.9.6 venv bundles pip 21.2.4, which refuses an editable install of a pyproject-only project; upgrading pip inside the venv first (or venv --upgrade-deps) installs it under 3.9.6, 3.13.5 and 3.15.2. The activated form (. .venv/bin/activate && pip3 install -e .) fails the same way.
 
 ## Next step
 
-Run the full lane's readiness gate (lighthouse readiness --repo /Users/satanshumishra/Documents/DevLabs/lighthouse), then invoke interphase:bug with the owner's intent and the interview waiver.
+Finish interphase grounding for slug profile-setup-interpreters (unattended bug pathway): write the draft repro test, design seams, criteria and Steps in docs/specs/profile-setup-interpreters.record.json, then render, review and hand off.
 
 ## Decisions in force
 
