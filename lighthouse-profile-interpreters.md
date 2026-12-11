@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: active
-Updated: 2026-12-11T20:05:26.682Z
+Updated: 2026-12-11T20:05:28.416Z
 Next ids: c5 D2 R1 S1
 
 ## Goal
@@ -20,9 +20,7 @@ interphase handed off slug profile-setup-interpreters (2 build Steps in MSP prof
 
 ## Next step
 
-Start the drive for slug profile-setup-interpreters (pipeline drive start --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug profile-setup-interpreters), run pipeline drive wait once in the background, and act on what it returns.
-
-Needs: D1.
+The drive entered plan and runs it next.
 
 ## Decisions in force
 
