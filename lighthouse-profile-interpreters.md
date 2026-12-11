@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: active
-Updated: 2026-12-11T20:05:18.469Z
+Updated: 2026-12-11T20:05:26.682Z
 Next ids: c5 D2 R1 S1
 
 ## Goal
@@ -34,6 +34,7 @@ Needs: D1.
 
 ## Where the details live
 
+- Run home: /Users/satanshumishra/.mitosis/lighthouse/profile-setup-interpreters (facts.json, CHARTER.md, run.zsh); spec, decisions, record and items: docs/specs/profile-setup-interpreters.*; ADR docs/adr/0020-a-venv-setup-upgrades-pip-before-it-installs.md
 - Defect: /Users/Shared/pipeline-realclaude-2026-12/FINDINGS.md, sections 'D6 on 0.29.4 and the real trigger of D16 (p04 canary)' and 'D17'
 - Failing setup log: /Users/satanshumishra/.mitosis/pipeline-proof-python/ledgerlite-budgets-month/integration.suite.3.9.head.setup.log
 - Intent rules for real-Claude tests: /Users/Shared/pipeline-realclaude-2026-12/INTENT.md
