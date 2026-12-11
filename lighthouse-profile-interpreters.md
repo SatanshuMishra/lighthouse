@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
-Status: active
-Updated: 2026-12-11T21:54:31.779Z
+Status: parked
+Updated: 2026-12-11T22:05:55.551Z
 Next ids: c5 D5 R1 S1
 
 ## Goal
@@ -16,11 +16,13 @@ A profile lighthouse:init writes or lighthouse:doctor repairs installs the proje
 
 ## Where things stand
 
-interphase handed off slug profile-setup-interpreters (2 build Steps in MSP profile-interpreters, 6 criteria, none unproven); pipeline setup cut and pushed FEATURE branch fix/profile-setup-interpreters. The drive carries the run from here.
+interphase handed off slug profile-setup-interpreters (2 build Steps in MSP profile-interpreters, 6 criteria, none unproven); pipeline setup cut and pushed FEATURE branch fix/profile-setup-interpreters. The drive is in review round 4 of MSP profile-interpreters, after three run-lead fix rounds on mitosis/profile-interpreters; no pull request is open yet.
 
 ## Next step
 
-The drive entered review and runs it next.
+Run pipeline drive wait --repo /Users/satanshumishra/Documents/DevLabs/lighthouse --slug profile-setup-interpreters once in the background and act on what it returns; the previous wait ended at the two-hour background limit while the drive kept running.
+
+Needs: D1.
 
 ## Decisions in force
 
