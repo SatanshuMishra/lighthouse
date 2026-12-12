@@ -278,6 +278,41 @@ class ProfileEnvironmentTest(unittest.TestCase):
             with self.subTest(suite=suite_command):
                 self.assertEqual(problems, [])
 
+    def test_ends_a_cd_inside_a_substitution_where_the_substitution_ends(self):
+        reported = (
+            ("echo $(cd backend; pwd) && ./run.sh", "./run.sh"),
+            ("echo `cd backend; pwd` && ./run.sh", "./run.sh"),
+            ("diff <(cd backend; ls) README.md; ./run.sh", "./run.sh"),
+            ('echo "$(cd backend && pwd)" && ./run.sh', "./run.sh"),
+            ('export ROOT=$(cd "$(dirname "$0")" && pwd) && scripts/missing.sh', "scripts/missing.sh"),
+            ("ROOT=$(cd $HOME && pwd) && scripts/missing.sh", "scripts/missing.sh"),
+        )
+        resolved = (
+            "echo $(cd backend && ./run.sh)",
+            "echo $(cd backend; echo $(./run.sh))",
+            "cd backend && ./run.sh",
+        )
+
+        def suite_problems(suite_command):
+            work, _ = scratch.make_repo(self)
+            os.makedirs(os.path.join(work, "backend"))
+            with open(os.path.join(work, "backend", "run.sh"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\n")
+            scratch.write_profile(
+                work,
+                scratch.sample_profile(
+                    setup={"command": "git submodule update --init"}, suite={"command": suite_command, "junit": None}
+                ),
+            )
+            return profile.check_profile(work)
+
+        for suite_command, program in reported:
+            with self.subTest(suite=suite_command):
+                self.assert_command_problem_naming(suite_problems(suite_command), program)
+        for suite_command in resolved:
+            with self.subTest(suite=suite_command):
+                self.assertEqual(suite_problems(suite_command), [])
+
     def test_reads_a_function_body_as_defined_and_not_run(self):
         root_suite = ".venv/bin/python -m unittest discover"
         uncalled = (

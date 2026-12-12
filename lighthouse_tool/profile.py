@@ -96,6 +96,8 @@ UNQUOTED_BLANKS = " \t"
 SUBSTITUTION_MARK = "\0{}\0"
 SUBSTITUTION_PATTERN = re.compile("\0([0-9]+)\0")
 SCOPE_OPENS = "scope opens"
+SUBSTITUTION_OPENS = "substitution opens"
+SCOPE_OPENERS = (SCOPE_OPENS, SUBSTITUTION_OPENS)
 SCOPE_CLOSES = "scope closes"
 PUNCTUATION = frozenset("();<>|&")
 SHELL_BUILTINS = frozenset(
@@ -241,7 +243,7 @@ class Place(NamedTuple):
 
 class Segment(NamedTuple):
     words: List[str]
-    opens: int
+    opens: Tuple[str, ...]
     closes: int
     runs: bool
 
@@ -610,7 +612,7 @@ def substituted(event: Union[str, Command], substitutions: Tuple[Hidden, ...]) -
         for word in event.words
         for number in SUBSTITUTION_PATTERN.findall(word)
         if substitutions[int(number)].inner is not None
-        for inner_event in own_shell(shell_events(substitutions[int(number)].inner or ""))
+        for inner_event in own_shell(shell_events(substitutions[int(number)].inner or ""), SUBSTITUTION_OPENS)
     )
     words = tuple(restored(word, substitutions) for word in event.words)
     return (*(run_first if event.runs else defined(run_first)), event._replace(words=words))
@@ -751,22 +753,22 @@ def operator_pieces(token: str) -> List[str]:
 
 def flattened(events: Events) -> List[Segment]:
     segments: Tuple[Segment, ...] = ()
-    pending = 0
+    pending: Tuple[str, ...] = ()
     for event in events:
-        if event == SCOPE_OPENS:
-            pending += 1
+        if event in SCOPE_OPENERS:
+            pending = (*pending, str(event))
         elif isinstance(event, Command):
-            segments, pending = (*segments, Segment(list(event.words), pending, 0, event.runs)), 0
+            segments, pending = (*segments, Segment(list(event.words), pending, 0, event.runs)), ()
         elif pending:
-            pending -= 1
+            pending = pending[:-1]
         else:
             last = segments[-1]
             segments = (*segments[:-1], last._replace(closes=last.closes + 1))
     return list(segments)
 
 
-def own_shell(events: Events) -> Events:
-    return (SCOPE_OPENS, *events, SCOPE_CLOSES)
+def own_shell(events: Events, opener: str = SCOPE_OPENS) -> Events:
+    return (opener, *events, SCOPE_CLOSES)
 
 
 def defined(events: Events) -> Events:
@@ -922,7 +924,7 @@ def environment_walk(segments: List[Segment], environments: Environments) -> Env
     here = ROOT_FOLDER
     enclosing: Tuple[Tuple[Folder, Optional[PipInstall]], ...] = ()
     for position, segment in enumerate(segments):
-        enclosing = (*enclosing, *[(here, activated)] * segment.opens)
+        enclosing = (*enclosing, *[(here, activated)] * len(segment.opens))
         known = (*known, Place(frozenset(current), here))
         words = program_words(segment.words) if segment.runs else []
         program, arguments = (words[0], words[1:]) if words else ("", [])
@@ -1107,17 +1109,29 @@ def command_fault(root: str, command: str, environments: Optional[Environments] 
         if environments is not None
         else (Place(frozenset(), ROOT_FOLDER),) * len(segments)
     )
-    programs = [(words, here) for words, here in zip((program_words(segment) for segment in segments), known) if words]
-    if not programs:
+    if not any(program_words(words) for words in segments):
         return "it names no program"
     folders: Optional[List[str]] = [root]
-    for segment, here in programs:
-        fault = segment_fault(folders, segment[0], segment[1:], here) if folders is not None else None
+    enclosing: Tuple[Tuple[str, Optional[List[str]]], ...] = ()
+    for segment, here in zip(scoped, known):
+        enclosing = (*enclosing, *((opener, folders) for opener in segment.opens))
+        words = program_words(segment.words)
+        fault = segment_fault(folders, words[0], words[1:], here) if words and folders is not None else None
         if fault:
             return fault
-        if segment[0] == "cd" and folders is not None:
-            folders = folders_after_cd(root, folders, segment[1:])
+        if words and words[0] == "cd" and folders is not None:
+            folders = folders_after_cd(root, folders, words[1:])
+        kept = len(enclosing) - min(segment.closes, len(enclosing))
+        folders = folders_after_scopes(folders, enclosing[kept:])
+        enclosing = enclosing[:kept]
     return None
+
+
+def folders_after_scopes(
+    folders: Optional[List[str]], ended: Tuple[Tuple[str, Optional[List[str]]], ...]
+) -> Optional[List[str]]:
+    substitutions = [before for opener, before in ended if opener == SUBSTITUTION_OPENS]
+    return substitutions[0] if substitutions else folders
 
 
 def program_words(segment: List[str]) -> List[str]:
