@@ -10,9 +10,11 @@ from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, S
 from lighthouse_tool.profile import (
     INTERPRETERS,
     PROFILE_PATH,
+    PYTHON_PROGRAM,
     SHELL_BUILTINS,
     folders_after_cd,
     program_words,
+    python_module,
     script_argument,
     segments_of,
     tokens_of,
@@ -47,8 +49,6 @@ _Judged = TypeVar("_Judged")
 _LAUNCHERS = frozenset(["npx", "bunx"])
 _TWO_WORD_LAUNCHERS = frozenset([("pnpm", "exec"), ("yarn", "exec"), ("uv", "run"), ("poetry", "run"), ("pipenv", "run")])
 _LOCAL_BINARIES = "node_modules/.bin/"
-_PYTHON = re.compile(r"^python(?:\d+(?:\.\d+)?)?$")
-_PYTHON_VALUE_OPTIONS = INTERPRETERS["python"][0]
 _IMPORT_EXTENSIONS = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
 _RELATIVE_SPECIFIER = re.compile(r"""(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]""")
 _QUOTED_TEST_FLAG = re.compile(r"""(['"`])--test\1""")
@@ -192,8 +192,8 @@ def _segment_reaches(place: _Place, words: List[str]) -> List[_Reach]:
     command = _unwrapped(words)
     if not command:
         return [_unrecognised(place, words[0])]
-    if _PYTHON.match(command[0]):
-        module = _python_module(command[1:])
+    if PYTHON_PROGRAM.match(command[0]):
+        module = python_module(command[1:])
         if module is None:
             return [_unrecognised(place, command[0])]
         command = _unwrapped(module)
@@ -223,20 +223,6 @@ def _without_leading_options(words: List[str]) -> List[str]:
     while start < len(words) and words[start].startswith("-"):
         start += 1
     return words[start:]
-
-
-def _python_module(arguments: List[str]) -> Optional[List[str]]:
-    index = 0
-    while index < len(arguments):
-        argument = arguments[index]
-        if argument == "-m":
-            return arguments[index + 1 :] if index + 1 < len(arguments) else None
-        if argument.startswith("-m") and not argument.startswith("--"):
-            return [argument[2:], *arguments[index + 1 :]]
-        if not argument.startswith("-"):
-            return None
-        index += 2 if argument in _PYTHON_VALUE_OPTIONS else 1
-    return None
 
 
 def _split_at_double_dash(arguments: List[str]) -> Tuple[List[str], Tuple[str, ...]]:
