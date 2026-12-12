@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: parked
-Updated: 2026-12-12T00:31:54.421Z
+Updated: 2026-12-12T00:36:56.776Z
 Next ids: c5 D6 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off slug profile-setup-interpreters (2 build Steps in MSP prof
 
 ## Next step
 
-The drive parked at review on condition usage-limit: code-reviewer agent hit a usage limit; it rechecks the condition and resumes review when it clears.
+The drive entered review and runs it next.
 
 ## Decisions in force
 
