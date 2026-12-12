@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: parked
-Updated: 2026-12-12T01:13:36.841Z
+Updated: 2026-12-12T01:46:48.192Z
 Next ids: c5 D7 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off slug profile-setup-interpreters (2 build Steps in MSP prof
 
 ## Next step
 
-The drive entered review and runs it next.
+The drive entered validate and runs it next.
 
 ## Decisions in force
 
