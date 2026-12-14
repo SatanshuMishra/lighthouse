@@ -31,6 +31,22 @@ class SkillInitDoctorTest(unittest.TestCase):
             self.assertIn("writing the same JUnit report as suite.command", text, name)
             self.assertIn("null for any runner without a way to select failures", text, name)
 
+    def test_init_and_doctor_make_the_suite_write_a_junit_report_with_the_runners_own_reporter(self):
+        for name in ["init", "doctor"]:
+            text = scratch.skill_text(name)
+
+            for reporter in [
+                "Node's test runner: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.lighthouse/junit.xml",
+                "pytest: --junitxml=.lighthouse/junit.xml",
+                "vitest: --reporter=default --reporter=junit --outputFile.junit=.lighthouse/junit.xml",
+                "jest: --reporters=default --reporters=jest-junit only when jest-junit is already a dependency",
+            ]:
+                self.assertIn(reporter, text, name)
+            self.assertIn("adding the runner's built-in JUnit reporter to suite.command and suite.rerun, never a new dependency", text, name)
+            self.assertIn("leave junit null and set suite.rerun to null, because lighthouse uses a rerun template only with a JUnit report", text, name)
+            self.assertIn("or the list of paths when the suite runs several commands, each writing its own", text, name)
+            self.assertNotIn("when the project already writes one", text, name)
+
     def test_init_and_doctor_set_isolated_only_when_isolated(self):
         for name in ["init", "doctor"]:
             text = scratch.skill_text(name)
