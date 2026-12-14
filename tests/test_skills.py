@@ -13,8 +13,8 @@ LONG_TIMEOUT = "timeout argument set to 604800000"
 SENTENCE_END = re.compile(r"(?<=[.:]) ")
 FORBIDS_BACKGROUND = "never with run_in_background"
 CALLER_STARTS = ("Start `lighthouse launch ", "In any other session, start `lighthouse profile measure ")
-CHILD_BACKGROUND_START = "run_in_background and its timeout argument set to 604800000 as `("
-HELD_PROCESS_START = "(<command>) < /dev/null & echo $! > <file>.pid; wait $!; echo $? > <file>"
+CHILD_BACKGROUND_START = "run_in_background and its timeout argument set to 604800000 as `rm -f "
+HELD_PROCESS_START = "rm -f <file>.pid <file>; (<command>) < /dev/null & echo $! > <file>.pid; wait $!; echo $? > <file>"
 SPLICED_PROFILE_TEXT = re.compile(r"curl -fsS <[^>]*>|grep -qF '<[^>]*>'|--until '<the ready check>'|'<the surface's sign_in command>'")
 
 
@@ -299,7 +299,7 @@ class SkillsTest(unittest.TestCase):
         building = text.split("6. Build and start", 1)[1].split("7. Prove each path", 1)[0]
 
         self.assertIn(
-            "starting it with run_in_background and its timeout argument set to 604800000 as (<start command>) > <results>/<build>-start.log 2>&1 < /dev/null & echo $! > <results>/<build>-start.pid; wait $!; echo $? > <results>/<build>-start.exit",
+            "starting it with run_in_background and its timeout argument set to 604800000 as rm -f <results>/<build>-start.pid <results>/<build>-start.exit; (<start command>) > <results>/<build>-start.log 2>&1 < /dev/null & echo $! > <results>/<build>-start.pid; wait $!; echo $? > <results>/<build>-start.exit",
             building,
         )
         self.assertIn("--pid-file <results>/<build>-start.pid --exit-file <results>/<build>-start.exit", building)

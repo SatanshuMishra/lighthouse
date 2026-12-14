@@ -851,6 +851,7 @@ def report(judgement: Judgement, line: Dict[str, Any]) -> str:
                 + lines_classified(paths, UNPROVEN)
                 + neighbour_gaps
                 + suite_gap
+                + unproven_suite(judgement)
                 + skipped_lines(judgement.skipped)
             ),
         )

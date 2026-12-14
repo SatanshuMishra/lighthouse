@@ -373,6 +373,30 @@ class WaitTest(unittest.TestCase):
         self.assertGreaterEqual(report["seconds"], waiting.EXIT_GRACE_SECONDS)
         self.assertLess(elapsed, 20)
 
+    def test_a_live_process_of_another_user_still_exists(self):
+        self.assertTrue(waiting.exists(1))
+
+    def test_an_exited_process_nobody_reaped_ends_the_wait(self):
+        folder = scratch.temporary_folder(self, "lh-wait-")
+        exit_file = os.path.join(folder, "start.exit")
+        unreaped = subprocess.Popen(["/bin/sh", "-c", "exit 0"], stdin=subprocess.DEVNULL)
+        self.addCleanup(unreaped.wait)
+        pid_file = write_pid(exit_file + ".pid", unreaped.pid)
+        deadline = time.monotonic() + 30
+        while not waiting.process_state(unreaped.pid).startswith(waiting.ZOMBIE_STATE):
+            self.assertLess(time.monotonic(), deadline, "the child never became a zombie")
+            time.sleep(0.05)
+
+        code, stdout, stderr, elapsed = wait(
+            self, "--until", "exit 1", "--every", "0.2", exit_file=exit_file, pid_file=pid_file
+        )
+
+        self.assertEqual(code, 0, stderr)
+        report = json.loads(stdout)
+        self.assertIsNone(report["status"])
+        self.assertIn("ended without writing", report["reason"])
+        self.assertLess(elapsed, 30)
+
     def test_a_process_started_through_the_start_pattern_ends_the_wait_with_its_status(self):
         folder = scratch.temporary_folder(self, "lh-wait-")
         exit_file = os.path.join(folder, "start.exit")

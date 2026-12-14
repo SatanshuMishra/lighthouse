@@ -352,13 +352,9 @@ def unreported_rerun_upgrade() -> Problem:
     return {"field": "suite.junit", "detail": UNREPORTED_RERUN_DETAIL}
 
 
-def names_a_report(junit: Any) -> bool:
-    return isinstance(junit, (str, list)) and bool(junit)
-
-
 def reruns_without_a_report(suite_section: Dict[str, Any]) -> bool:
     rerun = suite_section.get("rerun")
-    return isinstance(rerun, str) and bool(rerun.strip()) and not names_a_report(suite_section.get("junit"))
+    return isinstance(rerun, str) and bool(rerun.strip()) and suite.junit_reports({"suite": suite_section}) is None
 
 
 def check_upgrades(repo: str, path: Optional[str] = None) -> List[Problem]:

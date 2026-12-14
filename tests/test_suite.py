@@ -356,6 +356,16 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(read(outside, "chosen"), "tests.T.test_a tests.T.test_d\n")
         self.assertEqual(runs_of(counter, "feature"), 1)
 
+    def test_a_report_folder_the_checkout_lacks_is_made_before_the_suite_runs(self):
+        reports = {"reports/{}.xml".format(build): junit({"test_a": "passed"}) for build in ("core", "feature")}
+        command = "cp reports/$LIGHTHOUSE_BUILD.xml .reports-out/unit.xml"
+        profile = scratch.sample_profile(suite={"command": command, "junit": ".reports-out/unit.xml"})
+
+        result = suite_of(self, project_with(self, reports, profile))
+
+        self.assertEqual(result["result"], "passed", result)
+        self.assertEqual(result["feature"]["tests"]["passed"], ["tests.T.test_a"])
+
     def test_a_missing_report_of_two_is_named_as_the_problem(self):
         counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
         work = two_report_project(

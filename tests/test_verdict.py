@@ -560,6 +560,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(line["verdict"], "unproven")
         self.assertEqual(line["unproven"], ["suite: " + reason])
         self.assertIn("Result: unproven; " + reason, report)
+        self.assertIn("- suite: " + reason, report.split("## Unproven", 1)[1].split("## ", 1)[0])
 
     def test_a_confirmed_failure_outranks_an_unproven_suite(self):
         findings = {

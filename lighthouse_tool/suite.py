@@ -365,9 +365,11 @@ def prepare(
     return None
 
 
-def discard_reports(worktree: str, reports: List[str]) -> None:
+def clear_reports(worktree: str, reports: List[str]) -> None:
     for junit in reports:
-        discard(os.path.join(worktree, junit))
+        report = os.path.join(worktree, junit)
+        os.makedirs(os.path.dirname(report), exist_ok=True)
+        discard(report)
 
 
 def read_reports(worktree: str, reports: List[str]) -> Dict[str, Optional[Report]]:
@@ -391,7 +393,7 @@ def unread_reports_problem(unread: List[str]) -> str:
 
 def run_suite(profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str) -> SuiteRun:
     reports = junit_reports(profile)
-    discard_reports(worktree, reports or [])
+    clear_reports(worktree, reports or [])
     outcome = run_step("suite", step_command(profile, "suite") or "", worktree, build, log_path, profile, hidden)
     if outcome.problem is not None:
         return SuiteRun(None, outcome.problem, None)
@@ -611,7 +613,7 @@ def run_failed_tests(
         return None
     if any(test_id not in names for test_id in failing):
         return None
-    discard_reports(worktree, reports)
+    clear_reports(worktree, reports)
     outcome = run_step("rerun", filled_rerun(template, failing, names), worktree, build, log_path, profile, hidden)
     if outcome.problem is not None or outcome.exit in UNRUNNABLE_EXITS:
         return None

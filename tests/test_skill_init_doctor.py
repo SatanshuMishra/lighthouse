@@ -26,8 +26,8 @@ class SkillInitDoctorTest(unittest.TestCase):
             self.assertIn("suite.rerun", text, name)
             self.assertIn("python3 -m unittest {tests}", text, name)
             self.assertRegex(text, re.compile(r"pytest, suite\.command plus --lf"), name)
-            self.assertRegex(text, re.compile(r"jest and vitest, suite\.command plus -t \{names_regex\}"), name)
-            self.assertRegex(text, re.compile(r"go test, suite\.command plus -run \{names_regex\}"), name)
+            self.assertRegex(text, re.compile(r"jest and vitest whose command writes a JUnit report, suite\.command plus -t \{names_regex\}"), name)
+            self.assertRegex(text, re.compile(r"go test whose command writes a JUnit report, suite\.command plus -run \{names_regex\}"), name)
             self.assertIn("writing the same JUnit report as suite.command", text, name)
             self.assertIn("null for any runner without a way to select failures", text, name)
 
@@ -95,6 +95,15 @@ class SkillInitDoctorTest(unittest.TestCase):
         text = scratch.skill_text("doctor")
 
         self.assertIn("retired: remove suite.timeout_minutes from the profile", text)
+
+
+class CompoundSuites(unittest.TestCase):
+    def test_init_and_doctor_join_several_commands_so_each_one_runs(self):
+        for name in ("init", "doctor"):
+            with self.subTest(skill=name):
+                text = scratch.skill_text(name)
+                self.assertIn("status=0; <first command> || status=$?; <second command> || status=$?; exit $status", text)
+                self.assertIn("never with &&", text)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,8 @@ from lighthouse_tool.repo import Parser, Refusal, read_json_or_refuse
 
 DEFAULT_EVERY_SECONDS = 5.0
 EXIT_GRACE_SECONDS = 5.0
+STATE_LISTING_SECONDS = 30
+ZOMBIE_STATE = "Z"
 ATTEMPT_SECONDS = 60
 READY_KINDS = ("url", "line", "command")
 URL_SCHEMES = ("http", "https")
@@ -193,8 +195,37 @@ def exit_written(awaited: Awaited) -> bool:
     return written is not None and written >= awaited.recorded
 
 
+def exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def process_state(pid: int) -> str:
+    if process_tree.reads_proc():
+        fields = process_tree.proc_fields(process_tree.PROC_ROOT, pid)
+        return fields[0] if fields else ""
+    try:
+        listed = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            env={**noninteractive.environment(os.environ), "LC_ALL": "C"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=STATE_LISTING_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return listed.stdout.decode("utf-8", errors="replace").strip()
+
+
 def lives(awaited: Awaited) -> bool:
-    if not process_tree.runs_as_ours(awaited.pid):
+    if not exists(awaited.pid) or process_state(awaited.pid).startswith(ZOMBIE_STATE):
         return False
     started = process_tree.started_at(awaited.pid)
     earliest = awaited.recorded - suite.START_LEAD_SECONDS

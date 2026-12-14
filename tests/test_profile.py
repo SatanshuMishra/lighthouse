@@ -317,7 +317,7 @@ class ProfileCheckTest(unittest.TestCase):
         self.assertEqual([item["field"] for item in report["upgrades"]], ["suite.rerun", "suite.isolated", "measured"])
 
     def test_profile_lists_a_rerun_without_a_junit_report_as_an_upgrade(self):
-        for unreported in [None, "", []]:
+        for unreported in [None, "", "  ", [], [""]]:
             with self.subTest(junit=unreported):
                 work, _ = scratch.make_repo(self)
                 suite = {**RERUNNING_SUITE, "junit": unreported}
