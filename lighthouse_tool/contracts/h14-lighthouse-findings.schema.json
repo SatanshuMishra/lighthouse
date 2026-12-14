@@ -34,7 +34,8 @@
           "enum": [
             "passed",
             "failures",
-            "blocked"
+            "blocked",
+            "unproven"
           ]
         },
         "reason": {

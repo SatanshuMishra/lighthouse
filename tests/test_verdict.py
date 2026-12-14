@@ -541,6 +541,44 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(line["verdict"], "unproven")
         self.assertEqual(line["unproven"], ["camera captures a photo"])
 
+    def test_an_unproven_suite_makes_the_verdict_unproven_and_is_listed(self):
+        reason = "the suite failed on core and on FEATURE and writes no JUnit report"
+        findings = {
+            "version": 1,
+            "suite": {"result": "unproven", "reason": reason, "failures": [], "pre_existing": [], "flaky": [], "core": None, "feature": None},
+            "build": {"result": "ok", "reason": None},
+            "paths": [
+                {"name": "export writes a csv", "kind": "new", "surface": "cli", "expected": "a csv with a header row", "evidence": ["evidence/export.txt"], "status": "passed", "retry": None, "core": None, "check": DIRECT_CHECK, "trials": None},
+            ],
+            "spend": {"tokens": 7000, "minutes": 2.5},
+        }
+
+        code, stdout, stderr, results = lighthouse_verdict(self, findings)
+
+        self.assertEqual(code, 0, stderr)
+        line, report = verdict_line(self, stdout, results)
+        self.assertEqual(line["verdict"], "unproven")
+        self.assertEqual(line["unproven"], ["suite: " + reason])
+        self.assertIn("Result: unproven; " + reason, report)
+
+    def test_a_confirmed_failure_outranks_an_unproven_suite(self):
+        findings = {
+            "version": 1,
+            "suite": {"result": "unproven", "reason": "no report", "failures": [], "pre_existing": [], "flaky": [], "core": None, "feature": None},
+            "build": {"result": "ok", "reason": None},
+            "paths": [
+                {"name": "export writes a csv", "kind": "new", "surface": "cli", "expected": "a csv with a header row", "evidence": ["evidence/export.txt"], "status": "failed", "retry": "failed", "core": None, "check": DIRECT_CHECK, "trials": None},
+            ],
+            "spend": {"tokens": 7000, "minutes": 2.5},
+        }
+
+        code, stdout, stderr, results = lighthouse_verdict(self, findings)
+
+        self.assertEqual(code, 0, stderr)
+        line, _ = verdict_line(self, stdout, results)
+        self.assertEqual(line["verdict"], "failures")
+        self.assertEqual(line["unproven"], ["suite: no report"])
+
     def test_refuses_malformed_findings(self):
         findings = {
             "version": 1,

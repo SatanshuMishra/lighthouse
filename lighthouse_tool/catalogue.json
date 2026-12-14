@@ -563,9 +563,9 @@
             "description": "The suite comparison's result.",
             "measured_from": "The results folder's suite.json result.",
             "unit": "none",
-            "includes": "One of passed, failures or blocked.",
+            "includes": "One of passed, failures, blocked or unproven.",
             "excludes": "The product paths, which paths records.",
-            "reading": "passed means no FEATURE failure; failures means at least one confirmed failure; blocked means the suite could not run; null means unknown.",
+            "reading": "passed means no FEATURE failure; failures means at least one confirmed failure; blocked means the suite could not run; unproven means it failed on both branches without per-test results, so lighthouse could not tell whether the change added a failure; null means unknown.",
             "readers": [
               "owner"
             ],
@@ -573,7 +573,8 @@
             "values": [
               "passed",
               "failures",
-              "blocked"
+              "blocked",
+              "unproven"
             ]
           },
           "reason": {

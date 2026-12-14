@@ -646,6 +646,13 @@ def blocked_reasons(judgement: Judgement) -> List[str]:
     ]
 
 
+def unproven_suite(judgement: Judgement) -> List[str]:
+    suite = judgement.suite.summary
+    if suite["result"] != UNPROVEN:
+        return []
+    return ["suite: {}".format(" ".join((suite["reason"] or "").split()) or NO_REASON)]
+
+
 def flaky_failures(judgement: Judgement) -> List[str]:
     return checks_classified(judgement.checks, FLAKY) + named(judgement.paths, FLAKY, ("new",))
 
@@ -668,6 +675,7 @@ def verdict_of(judgement: Judgement) -> str:
         or named(paths, UNPROVEN, ("new",))
         or unproven_neighbours(judgement)
         or judgement.suite.problem is not None
+        or unproven_suite(judgement)
         or judgement.skipped
         or not (checks or [path for path, _, _ in paths if path["kind"] == "new"])
     ):
@@ -681,6 +689,7 @@ def unproven_names(judgement: Judgement) -> List[str]:
         + named(judgement.paths, UNPROVEN)
         + unproven_neighbours(judgement)
         + ([] if judgement.suite.problem is None else ["suite: {}".format(judgement.suite.problem)])
+        + unproven_suite(judgement)
     )
     return listed + [name for name in judgement.skipped if name not in listed]
 
