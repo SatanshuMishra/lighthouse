@@ -14,6 +14,7 @@ SENTENCE_END = re.compile(r"(?<=[.:]) ")
 FORBIDS_BACKGROUND = "never with run_in_background"
 CALLER_STARTS = ("Start `lighthouse launch ", "In any other session, start `lighthouse profile measure ")
 CHILD_BACKGROUND_START = "run_in_background and its timeout argument set to 604800000 as `("
+HELD_PROCESS_START = "(<command>) < /dev/null & echo $! > <file>.pid; wait $!; echo $? > <file>"
 SPLICED_PROFILE_TEXT = re.compile(r"curl -fsS <[^>]*>|grep -qF '<[^>]*>'|--until '<the ready check>'|'<the surface's sign_in command>'")
 
 
@@ -288,7 +289,9 @@ class SkillsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(holds)
                 for line in holds:
+                    self.assertIn("--pid-file", line)
                     self.assertIn("--exit-file", line)
+                    self.assertLess(line.index("--pid-file"), line.index("--exit-file"))
                     self.assertNotIn("ready false", line)
 
     def test_each_start_command_writes_its_pid_and_exit_file(self):
@@ -299,7 +302,8 @@ class SkillsTest(unittest.TestCase):
             "starting it with run_in_background and its timeout argument set to 604800000 as (<start command>) > <results>/<build>-start.log 2>&1 < /dev/null & echo $! > <results>/<build>-start.pid; wait $!; echo $? > <results>/<build>-start.exit",
             building,
         )
-        self.assertIn("--exit-file <results>/<build>-start.exit", building)
+        self.assertIn("--pid-file <results>/<build>-start.pid --exit-file <results>/<build>-start.exit", building)
+        self.assertIn("When it prints a reason, the start command is gone without an exit status, so the build did not start", building)
         self.assertIn("When that wait prints exited true with a status other than 0, the build did not start", building)
         self.assertIn("a profile problem for lighthouse:doctor, never a build that does not start", building)
 
@@ -393,10 +397,37 @@ class SkillsTest(unittest.TestCase):
         steps = section(scratch.skill_text("test"), "## Steps", "## Stopping early")
         driver = driver_text()
 
-        self.assertIn("the exit file of each process the driver may hold on, such as <results>/<build>-start.exit", steps)
-        self.assertIn("lighthouse wait --until '<check>' --exit-file <file>", driver)
-        self.assertIn("(<command>) < /dev/null; echo $? > <file>", driver)
+        self.assertIn(
+            "the pid file and exit file of each process the driver may hold on, such as <results>/<build>-start.pid and <results>/<build>-start.exit",
+            steps,
+        )
+        self.assertIn("lighthouse wait --until '<check>' --pid-file <pid file> --exit-file <file>", driver)
         self.assertIn("With neither, do not hold: return, naming what you would have waited for", driver)
+        self.assertIn("Work on a VM runs as the held process or in the foreground, never as a shell loop that polls", driver)
+        self.assertIn(
+            "When the wait prints a reason, the process is gone without an exit status: start its work again as a held process when it is still needed, otherwise report the path unproven with that reason",
+            driver,
+        )
+
+    def test_every_hold_waits_in_a_later_message_on_a_process_that_writes_its_pid_file(self):
+        test_skill = " ".join(scratch.skill_text("test").replace("`", "").split())
+        driver = driver_text()
+
+        for holder, text in (("test", test_skill), ("driver", driver)):
+            with self.subTest(holder=holder):
+                self.assertIn(HELD_PROCESS_START, text)
+                self.assertIn("in a later message", text)
+                self.assertIn("once the call that started it has returned, never in the same message", text)
+                self.assertIn("never as a shell loop that polls", text)
+        self.assertIn("lighthouse wait --until '<check>' --pid-file <file>.pid --exit-file <file>", test_skill)
+        self.assertIn("When that call was refused or failed, nothing will write the file, so never wait on it", test_skill)
+        self.assertIn(
+            "When the call that started your process was refused or failed, nothing will write its exit file, so never wait on it",
+            driver,
+        )
+        self.assertNotIn("(<command>) < /dev/null; echo $? > <file>", test_skill)
+        self.assertNotIn("(<command>) < /dev/null; echo $? > <file>", driver)
+        self.assertIn("so a wait on it then reports that process gone", test_skill)
 
     def test_cost_names_no_time_limit(self):
         cost = section(scratch.skill_text("test"), "## Cost", "## Never")
@@ -430,7 +461,7 @@ class SkillsTest(unittest.TestCase):
         text = scratch.skill_text("test")
 
         self.assertIn(
-            "Hold for a condition, such as a build, a server or a VM, only with lighthouse wait --until '<check>'",
+            "Hold for a condition, such as a build, a server or a VM, only with lighthouse wait --until '<check>' --pid-file <file>.pid --exit-file <file>",
             text,
         )
         self.assertIn("Never use a blind sleep", text)
@@ -551,14 +582,14 @@ class SkillsTest(unittest.TestCase):
                 self.assertTrue(flags)
                 for flag in flags:
                     self.assertRegex(line, re.escape("`" + flag) + r"[` ]")
-        for flag in ["--until", "--every", "--exit-file"]:
+        for flag in ["--until", "--every", "--pid-file", "--exit-file"]:
             self.assertIn("`{} ".format(flag), reference_line(reference, "wait"))
         for retired in ["--within", "--limits", "expired", "limits.json"]:
             with self.subTest(retired=retired):
                 self.assertNotIn(retired, reference_line(reference, "wait"))
                 self.assertNotIn(retired, reference_line(reference, "launch"))
         keys = {
-            "wait": ["ready", "exited", "status", "seconds"],
+            "wait": ["ready", "exited", "status", "reason", "seconds"],
             "release": ["removed", "stopped"],
             "execute": ["checks", "neighbours"],
             "contrast": ["ratio", "threshold", "status", "source", "reason"],

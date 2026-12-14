@@ -54,6 +54,8 @@ class SkillText(unittest.TestCase):
         self.assertTrue(holds_prose(launching, "completion notice"))
         self.assertTrue(holds(test_skill, "--exit-file"))
         self.assertTrue(holds(driver, "--exit-file"))
+        self.assertTrue(holds(test_skill, "--pid-file"))
+        self.assertTrue(holds(driver, "--pid-file"))
         self.assertTrue(
             any("suite.timeout_minutes" in sentence and "remove" in sentence.lower() for sentence in sentences(doctor_skill)),
             "no doctor skill sentence removes suite.timeout_minutes",
@@ -64,6 +66,28 @@ class SkillText(unittest.TestCase):
         self.assertTrue(holds_prose(init_skill, "stays in the foreground"))
         self.assertTrue(holds_prose(doctor_skill, "stays in the foreground"))
         self.assertTrue(holds(driver, "start.exit"))
+        self.assertTrue(holds(driver, "start.pid"))
+
+    def test_every_hold_starts_its_process_with_a_pid_file_and_waits_in_a_later_message(self):
+        for relative in (TEST_SKILL, DRIVER):
+            text = text_of(relative)
+            with self.subTest(file=relative):
+                self.assertTrue(holds(text, "& echo $! > <file>.pid; wait $!; echo $? > <file>"))
+                self.assertTrue(
+                    any(
+                        "in a later message" in sentence and "never in the same message" in sentence
+                        for sentence in sentences(support.collapsed(text))
+                    ),
+                    "{} lets a wait share a message with the call that starts its process".format(relative),
+                )
+                self.assertTrue(
+                    all(
+                        "--pid-file" in line
+                        for line in text.splitlines()
+                        if "lighthouse wait --" in line
+                    ),
+                    "{} gives a wait without --pid-file".format(relative),
+                )
 
 
 if __name__ == "__main__":
