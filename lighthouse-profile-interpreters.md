@@ -1,6 +1,6 @@
 # lighthouse-profile-interpreters: Fix D17: a lighthouse profile's setup installs the project under every interpreter it declares
 Status: parked
-Updated: 2026-12-12T20:40:59.561Z
+Updated: 2026-12-14T16:14:11.847Z
 Next ids: c5 D7 R1 S1
 
 ## Goal
@@ -20,7 +20,7 @@ interphase handed off slug profile-setup-interpreters (2 build Steps in MSP prof
 
 ## Next step
 
-The drive entered awaiting-feature-merge: the feature pull request is ready to merge; it resumes on pipeline drive event --name feature-merged.
+The drive entered clean-up and runs it next.
 
 ## Decisions in force
 
