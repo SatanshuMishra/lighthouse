@@ -30,6 +30,14 @@ def started_wait(test, *flags):
     return process
 
 
+def live_pid_file(test, holder):
+    process = subprocess.Popen(
+        ["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    test.addCleanup(support.stop_process, process)
+    return support.write_text(os.path.join(holder, "start.exit.pid"), "{}\n".format(process.pid))
+
+
 def finished(test, process):
     try:
         stdout, stderr = process.communicate(timeout=WAIT_SECONDS)
@@ -95,8 +103,17 @@ class Waits(unittest.TestCase):
         holder = support.folder(self, "lh-wait-")
         never = os.path.join(holder, "never-created")
         exit_file = os.path.join(holder, "start.exit")
+        pid_file = live_pid_file(self, holder)
         process = started_wait(
-            self, "--until", "test -e " + shlex.quote(never), "--exit-file", exit_file, "--every", "0.2"
+            self,
+            "--until",
+            "test -e " + shlex.quote(never),
+            "--exit-file",
+            exit_file,
+            "--pid-file",
+            pid_file,
+            "--every",
+            "0.2",
         )
         time.sleep(1)
         support.replace_text(exit_file, "0\n")
@@ -113,7 +130,18 @@ class Waits(unittest.TestCase):
         holder = support.folder(self, "lh-wait-")
         flag = os.path.join(holder, "ready.flag")
         exit_file = os.path.join(holder, "never.exit")
-        process = started_wait(self, "--until", "test -e " + shlex.quote(flag), "--exit-file", exit_file, "--every", "0.2")
+        pid_file = live_pid_file(self, holder)
+        process = started_wait(
+            self,
+            "--until",
+            "test -e " + shlex.quote(flag),
+            "--exit-file",
+            exit_file,
+            "--pid-file",
+            pid_file,
+            "--every",
+            "0.2",
+        )
         time.sleep(3)
         support.write_text(flag, "")
 
@@ -125,15 +153,18 @@ class Waits(unittest.TestCase):
         self.assertIs(printed["exited"], False, stdout)
         self.assertGreaterEqual(printed["seconds"], 2, stdout)
 
-    def test_wait_refuses_a_window_a_deadline_and_no_exit_file(self):
+    def test_wait_refuses_a_window_a_deadline_and_no_exit_or_pid_file(self):
         holder = support.folder(self, "lh-wait-")
         exit_file = os.path.join(holder, "start.exit")
+        pid_file = live_pid_file(self, holder)
         limits_file = support.write_json(os.path.join(holder, "limits.json"), {"deadline": 0})
         env = support.environment(self)
+        named_files = ["--exit-file", exit_file, "--pid-file", pid_file]
         runs = (
-            ("--within", ["--exit-file", exit_file, "--within", "5"]),
-            ("--limits", ["--exit-file", exit_file, "--limits", limits_file]),
-            ("--exit-file", []),
+            ("--within", [*named_files, "--within", "5"]),
+            ("--limits", [*named_files, "--limits", limits_file]),
+            ("--exit-file", ["--pid-file", pid_file]),
+            ("--pid-file", ["--exit-file", exit_file]),
         )
         for named, flags in runs:
             with self.subTest(named=named):

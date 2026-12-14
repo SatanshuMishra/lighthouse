@@ -7,13 +7,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
-from lighthouse_tool import noninteractive, process_tree
+from lighthouse_tool import noninteractive, process_tree, suite
 from lighthouse_tool.ports import port_map, port_pair, url_with_build_ports, with_build_ports
 from lighthouse_tool.repo import Parser, Refusal, read_json_or_refuse
 
 DEFAULT_EVERY_SECONDS = 5.0
+EXIT_GRACE_SECONDS = 5.0
 ATTEMPT_SECONDS = 60
 READY_KINDS = ("url", "line", "command")
 URL_SCHEMES = ("http", "https")
@@ -35,12 +36,15 @@ def parser() -> Parser:
     arguments.add_argument("--port", type=port_pair, action="append")
     arguments.add_argument("--every", type=float, default=DEFAULT_EVERY_SECONDS)
     arguments.add_argument("--exit-file", required=True)
+    arguments.add_argument("--pid-file", required=True)
     return arguments
 
 
 def checked_options(options: Any) -> Any:
     if not options.exit_file.strip():
         raise Refusal("--exit-file names the file the awaited process writes its exit status to; give a path")
+    if not options.pid_file.strip():
+        raise Refusal("--pid-file names the file the awaited process's start wrote its process id to; give a path")
     if (options.until is None) == (options.ready is None):
         raise Refusal("give either --until <check> or --ready url|line|command with --profile <file>")
     if options.ready is not None and options.profile is None:
@@ -158,19 +162,92 @@ def exit_status(path: str) -> Optional[int]:
     return int(text) if EXIT_STATUS.fullmatch(text) else None
 
 
-def waited(check: Check, options: Any) -> Dict[str, Any]:
-    exit_file = options.exit_file
-    ready, seconds = wait_until(check, options.every, lambda: os.path.exists(exit_file))
-    if ready:
-        return {"ready": True, "exited": False, "seconds": round(seconds, 3)}
-    return {"ready": False, "exited": True, "status": exit_status(exit_file), "seconds": round(seconds, 3)}
+class Awaited(NamedTuple):
+    pid: int
+    recorded: float
+    pid_file: str
+    exit_file: str
+
+
+def awaited_process(options: Any) -> Awaited:
+    if not os.path.exists(options.pid_file):
+        raise Refusal(
+            "the awaited process has not recorded its process id in {pid_file}, so nothing will write {exit_file}: "
+            "start that process first and run the wait in a later message, once the call that started it has returned".format(
+                pid_file=options.pid_file, exit_file=options.exit_file
+            )
+        )
+    pid, recorded = suite.started_pid(options.pid_file)
+    return Awaited(pid, recorded, options.pid_file, options.exit_file)
+
+
+def modified(path: str) -> Optional[float]:
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return None
+
+
+def exit_written(awaited: Awaited) -> bool:
+    written = modified(awaited.exit_file)
+    return written is not None and written >= awaited.recorded
+
+
+def lives(awaited: Awaited) -> bool:
+    if not process_tree.runs_as_ours(awaited.pid):
+        return False
+    started = process_tree.started_at(awaited.pid)
+    earliest = awaited.recorded - suite.START_LEAD_SECONDS
+    latest = awaited.recorded + suite.CLOCK_SLACK_SECONDS
+    return started is None or earliest <= started <= latest
+
+
+def ended_by(check: Check, awaited: Awaited) -> Optional[Dict[str, Any]]:
+    if exit_written(awaited):
+        return {"ready": False, "exited": True, "status": exit_status(awaited.exit_file)}
+    if check():
+        return {"ready": True, "exited": False}
+    return None
+
+
+def timed(outcome: Dict[str, Any], started: float) -> Dict[str, Any]:
+    return {**outcome, "seconds": round(time.monotonic() - started, 3)}
+
+
+def ended_without_exit_file(awaited: Awaited) -> Dict[str, Any]:
+    return {
+        "ready": False,
+        "exited": True,
+        "status": None,
+        "reason": "process {} named in {} ended without writing {}".format(awaited.pid, awaited.pid_file, awaited.exit_file),
+    }
+
+
+def waited(check: Check, every: float, awaited: Awaited) -> Dict[str, Any]:
+    started = time.monotonic()
+    while True:
+        outcome = ended_by(check, awaited)
+        if outcome is not None:
+            return timed(outcome, started)
+        if not lives(awaited):
+            break
+        time.sleep(every)
+    grace_ends = time.monotonic() + EXIT_GRACE_SECONDS
+    while True:
+        time.sleep(min(every, max(grace_ends - time.monotonic(), 0.0)))
+        outcome = ended_by(check, awaited)
+        if outcome is not None:
+            return timed(outcome, started)
+        if time.monotonic() >= grace_ends:
+            return timed(ended_without_exit_file(awaited), started)
 
 
 def run(argv: List[str]) -> Tuple[int, Optional[str], Optional[str]]:
     try:
         options = checked_options(parser().parse_args(argv[1:]))
+        awaited = awaited_process(options)
         check = ready_check(options)
-        result = waited(check, options)
+        result = waited(check, options.every, awaited)
     except Refusal as refusal:
         return 2, json.dumps({"error": str(refusal)}), "lighthouse wait: {}".format(refusal)
     return 0, json.dumps(result), None
