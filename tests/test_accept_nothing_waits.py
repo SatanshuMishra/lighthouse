@@ -1,5 +1,6 @@
 import os
 import stat
+import subprocess
 import unittest
 
 from tests import accept_support as support
@@ -37,6 +38,14 @@ def write_credentials(home, repo):
     return path
 
 
+def live_pid_file(test, holder):
+    process = subprocess.Popen(
+        ["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    test.addCleanup(support.stop_process, process)
+    return support.write_text(os.path.join(holder, "never.exit.pid"), "{}\n".format(process.pid))
+
+
 def idle_wrapper(test):
     folder = scratch.temporary_folder(test, "lh-wrapper-")
     target = real_claude.installed_claude(os.environ) or os.path.join(folder, "no-installed-cli")
@@ -66,6 +75,7 @@ class NothingWaits(unittest.TestCase):
         record_path = support.write_json(os.path.join(inputs, "record.json"), record)
         results = support.results_folder(self)
         exit_file = os.path.join(inputs, "never.exit")
+        pid_file = live_pid_file(self, inputs)
 
         outcomes = [
             support.lighthouse(["worktrees", *build_flags(repo, results)], env, TYPED),
@@ -73,7 +83,7 @@ class NothingWaits(unittest.TestCase):
             support.lighthouse(["execute", "--results", results, "--record", record_path, "--profile", profile], env, TYPED),
             support.lighthouse(["profile", "measure", "--repo", repo, "--profile", measured_profile], env, TYPED),
             support.lighthouse(
-                ["wait", "--until", recorder.command("wait") + " && true", "--exit-file", exit_file, "--every", "0.2"],
+                ["wait", "--until", recorder.command("wait") + " && true", "--exit-file", exit_file, "--pid-file", pid_file, "--every", "0.2"],
                 env,
                 TYPED,
             ),

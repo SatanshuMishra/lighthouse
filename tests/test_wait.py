@@ -27,14 +27,56 @@ def write_later(test, path, text, seconds):
     test.addCleanup(timer.cancel)
 
 
-def wait(test, *arguments, exit_status=None, exit_file=None):
+def stopped(process):
+    if process.poll() is None:
+        process.kill()
+    process.wait(timeout=30)
+
+
+def started_shell(test, command):
+    process = subprocess.Popen(
+        ["/bin/sh", "-c", command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
+    test.addCleanup(stopped, process)
+    return process
+
+
+def write_pid(path, pid):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("{}\n".format(pid))
+    return path
+
+
+def live_pid_file(test, folder=None):
+    holder = folder or scratch.temporary_folder(test, "lh-pid-")
+    process = started_shell(test, "exec sleep 600")
+    return write_pid(os.path.join(holder, "start.exit.pid"), process.pid)
+
+
+def appeared(path, seconds):
+    deadline = time.monotonic() + seconds
+    while not os.path.exists(path):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def start_pattern(command, exit_file):
+    return "({command}) < /dev/null & echo $! > {pid}; wait $!; echo $? > {exit}".format(
+        command=command, pid=shlex.quote(exit_file + ".pid"), exit=shlex.quote(exit_file)
+    )
+
+
+def wait(test, *arguments, exit_status=None, exit_file=None, pid_file=None):
     env = scratch.environment(scratch.make_home(test))
     named = exit_file or os.path.join(scratch.temporary_folder(test, "lh-exit-"), "start.exit")
+    recorded = pid_file or live_pid_file(test)
     if exit_status is not None:
         write_later(test, named, exit_status, EXIT_AFTER_SECONDS)
     started = time.monotonic()
     process = subprocess.Popen(
-        [sys.executable, scratch.LIGHTHOUSE, "wait", *arguments, "--exit-file", named],
+        [sys.executable, scratch.LIGHTHOUSE, "wait", *arguments, "--exit-file", named, "--pid-file", recorded],
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -252,11 +294,18 @@ class WaitTest(unittest.TestCase):
         folder = scratch.temporary_folder(self, "lh-wait-")
         calls = os.path.join(folder, "calls")
         exit_file = os.path.join(folder, "start.exit")
+        pid_file = live_pid_file(self, folder)
         with open(exit_file, "w", encoding="utf-8") as handle:
             handle.write("2\n")
 
         code, stdout, stderr, _ = wait(
-            self, "--until", "echo call >> {}".format(shlex.quote(calls)), "--every", "0.2", exit_file=exit_file
+            self,
+            "--until",
+            "echo call >> {}".format(shlex.quote(calls)),
+            "--every",
+            "0.2",
+            exit_file=exit_file,
+            pid_file=pid_file,
         )
 
         self.assertEqual(code, 0, stderr)
@@ -265,13 +314,16 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(report["status"], 2)
         self.assertFalse(os.path.exists(calls))
 
-    def test_wait_refuses_a_window_a_deadline_and_a_missing_exit_file(self):
+    def test_wait_refuses_a_window_a_deadline_and_a_missing_exit_or_pid_file(self):
         folder = scratch.temporary_folder(self, "lh-wait-")
         exit_file = os.path.join(folder, "start.exit")
+        pid_file = live_pid_file(self, folder)
+        named_files = ["--exit-file", exit_file, "--pid-file", pid_file]
         refused = {
-            "--within": ["--until", "true", "--exit-file", exit_file, "--within", "541"],
-            "--limits": ["--until", "true", "--exit-file", exit_file, "--limits", os.path.join(folder, "limits.json")],
-            "--exit-file": ["--until", "true"],
+            "--within": ["--until", "true", *named_files, "--within", "541"],
+            "--limits": ["--until", "true", *named_files, "--limits", os.path.join(folder, "limits.json")],
+            "--exit-file": ["--until", "true", "--pid-file", pid_file],
+            "--pid-file": ["--until", "true", "--exit-file", exit_file],
         }
         for named, arguments in refused.items():
             with self.subTest(named=named):
@@ -279,6 +331,108 @@ class WaitTest(unittest.TestCase):
                 self.assertEqual(code, 2, stderr)
                 self.assertIn(named, json.loads(stdout)["error"])
                 self.assertNotIn("Traceback", stderr)
+
+    def test_a_missing_pid_file_is_refused_at_once(self):
+        folder = scratch.temporary_folder(self, "lh-wait-")
+        exit_file = os.path.join(folder, "start.exit")
+        pid_file = exit_file + ".pid"
+
+        code, stdout, stderr, elapsed = wait(self, "--until", "exit 1", exit_file=exit_file, pid_file=pid_file)
+
+        self.assertEqual(code, 2, stderr)
+        error = json.loads(stdout)["error"]
+        self.assertIn("has not recorded its process id in {}".format(pid_file), error)
+        self.assertIn("nothing will write {}".format(exit_file), error)
+        self.assertLess(elapsed, 10)
+
+    def test_a_process_that_ends_without_an_exit_file_ends_the_wait(self):
+        folder = scratch.temporary_folder(self, "lh-wait-")
+        exit_file = os.path.join(folder, "start.exit")
+        pid_file = exit_file + ".pid"
+        subprocess.run(
+            ["/bin/sh", "-c", "(sleep 1) < /dev/null & echo $! > {}".format(shlex.quote(pid_file))],
+            stdin=subprocess.DEVNULL,
+            check=True,
+            timeout=30,
+        )
+        with open(pid_file, encoding="utf-8") as handle:
+            pid = int(handle.read().strip())
+
+        code, stdout, stderr, elapsed = wait(
+            self, "--until", "exit 1", "--every", "0.2", exit_file=exit_file, pid_file=pid_file
+        )
+
+        self.assertEqual(code, 0, stderr)
+        report = json.loads(stdout)
+        self.assertEqual(report["ready"], False)
+        self.assertEqual(report["exited"], True)
+        self.assertIsNone(report["status"])
+        self.assertEqual(
+            report["reason"], "process {} named in {} ended without writing {}".format(pid, pid_file, exit_file)
+        )
+        self.assertGreaterEqual(report["seconds"], waiting.EXIT_GRACE_SECONDS)
+        self.assertLess(elapsed, 20)
+
+    def test_a_live_process_of_another_user_still_exists(self):
+        self.assertTrue(waiting.exists(1))
+
+    def test_an_exited_process_nobody_reaped_ends_the_wait(self):
+        folder = scratch.temporary_folder(self, "lh-wait-")
+        exit_file = os.path.join(folder, "start.exit")
+        unreaped = subprocess.Popen(["/bin/sh", "-c", "exit 0"], stdin=subprocess.DEVNULL)
+        self.addCleanup(unreaped.wait)
+        pid_file = write_pid(exit_file + ".pid", unreaped.pid)
+        deadline = time.monotonic() + 30
+        while not waiting.process_state(unreaped.pid).startswith(waiting.ZOMBIE_STATE):
+            self.assertLess(time.monotonic(), deadline, "the child never became a zombie")
+            time.sleep(0.05)
+
+        code, stdout, stderr, elapsed = wait(
+            self, "--until", "exit 1", "--every", "0.2", exit_file=exit_file, pid_file=pid_file
+        )
+
+        self.assertEqual(code, 0, stderr)
+        report = json.loads(stdout)
+        self.assertIsNone(report["status"])
+        self.assertIn("ended without writing", report["reason"])
+        self.assertLess(elapsed, 30)
+
+    def test_a_process_started_through_the_start_pattern_ends_the_wait_with_its_status(self):
+        folder = scratch.temporary_folder(self, "lh-wait-")
+        exit_file = os.path.join(folder, "start.exit")
+        pid_file = exit_file + ".pid"
+        started_shell(self, start_pattern("sleep 1; exit 3", exit_file))
+        self.assertTrue(appeared(pid_file, 30), "the start pattern wrote no pid file")
+
+        code, stdout, stderr, elapsed = wait(
+            self, "--until", "exit 1", "--every", "0.2", exit_file=exit_file, pid_file=pid_file
+        )
+
+        self.assertEqual(code, 0, stderr)
+        report = json.loads(stdout)
+        self.assertEqual(report, {"ready": False, "exited": True, "status": 3, "seconds": report["seconds"]})
+        self.assertLess(elapsed, 20)
+
+    def test_an_exit_file_older_than_the_pid_file_does_not_end_the_wait(self):
+        folder = scratch.temporary_folder(self, "lh-wait-")
+        exit_file = os.path.join(folder, "start.exit")
+        flag = os.path.join(folder, "ready.flag")
+        with open(exit_file, "w", encoding="utf-8") as handle:
+            handle.write("0\n")
+        earlier = time.time() - 60
+        os.utime(exit_file, (earlier, earlier))
+        pid_file = live_pid_file(self, folder)
+        write_later(self, flag, "", 2)
+
+        code, stdout, stderr, _ = wait(
+            self, "--until", "test -e {}".format(shlex.quote(flag)), "--every", "0.2", exit_file=exit_file, pid_file=pid_file
+        )
+
+        self.assertEqual(code, 0, stderr)
+        report = json.loads(stdout)
+        self.assertEqual(report["ready"], True)
+        self.assertEqual(report["exited"], False)
+        self.assertGreaterEqual(report["seconds"], 1.5)
 
     def test_one_url_attempt_gives_up_after_sixty_silent_seconds(self):
         attempts = []

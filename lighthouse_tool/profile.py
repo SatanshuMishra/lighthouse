@@ -33,6 +33,11 @@ RETIRED_DETAIL = (
     "remove the key (lighthouse:doctor removes it)"
 )
 
+UNREPORTED_RERUN_DETAIL = (
+    "suite.rerun is set but suite.junit names no JUnit report, so lighthouse reruns the whole suite instead of "
+    "the failing tests; lighthouse:doctor writes the report or clears suite.rerun"
+)
+
 SOURCE_NAMES = (
     "package.json",
     "pyproject.toml",
@@ -343,13 +348,24 @@ def upgrade(field: str) -> Problem:
     return {"field": field, "detail": "{} is not set, and lighthouse:doctor writes it".format(field)}
 
 
+def unreported_rerun_upgrade() -> Problem:
+    return {"field": "suite.junit", "detail": UNREPORTED_RERUN_DETAIL}
+
+
+def reruns_without_a_report(suite_section: Dict[str, Any]) -> bool:
+    rerun = suite_section.get("rerun")
+    return isinstance(rerun, str) and bool(rerun.strip()) and suite.junit_reports({"suite": suite_section}) is None
+
+
 def check_upgrades(repo: str, path: Optional[str] = None) -> List[Problem]:
     profile = repository.load_profile(repo, path)
     suite = section(profile, "suite")
     if not suite:
         return []
+    missing = [upgrade("suite." + key) for key in UPGRADED_SUITE_KEYS if key not in suite]
+    report = [unreported_rerun_upgrade()] if reruns_without_a_report(suite) else []
     measured = [] if "measured" in profile else [upgrade("measured")]
-    return [*[upgrade("suite." + key) for key in UPGRADED_SUITE_KEYS if key not in suite], *measured]
+    return [*missing, *report, *measured]
 
 
 def load_schema() -> Dict[str, Any]:

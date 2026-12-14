@@ -10,6 +10,7 @@ import time
 import unittest
 
 from lighthouse_tool import process_tree, suite
+from lighthouse_tool import profile as profile_tool
 from tests import scratch
 
 JUNIT_SUITE = """set -e
@@ -250,6 +251,21 @@ def rerun_project(test, counter, reports, rerun, suite_script="cp reports/$LIGHT
     return project_with(test, {"suite.sh": JUNIT_SUITE, **report_files}, scratch.sample_profile(suite=suite))
 
 
+TWO_RUNNERS = "cp reports/$LIGHTHOUSE_BUILD-unit.xml unit.xml; cp reports/$LIGHTHOUSE_BUILD-api.xml api.xml"
+
+
+def two_report_project(test, counter, reports, rerun):
+    report_files = {"reports/{}.xml".format(name): junit(outcomes) for name, outcomes in reports.items()}
+    suite = {"command": counting_suite(counter, TWO_RUNNERS), "junit": ["unit.xml", "api.xml"], "rerun": rerun}
+    return project_with(test, report_files, scratch.sample_profile(suite=suite))
+
+
+def schema_details(test, junit_value):
+    work, _ = scratch.make_repo(test)
+    path = scratch.write_profile(work, scratch.sample_profile(suite={"command": "true", "junit": junit_value}))
+    return [found["detail"] for found in profile_tool.check_profile(work, path) if found["kind"] == "schema"]
+
+
 def timed_suite(outside):
     stamp = 'python3 -c "import time; print(time.time())" > {}/$LIGHTHOUSE_BUILD.{}'
     return "{}; sleep 1; {}".format(stamp.format(outside, "start"), stamp.format(outside, "end"))
@@ -301,6 +317,78 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual(result["failures"], ["suite"])
         self.assertEqual(result["core"]["exit"], 0)
         self.assertEqual(result["feature"]["exit"], 1)
+
+    def test_an_exit_only_suite_failing_on_both_builds_is_unproven(self):
+        profile = scratch.sample_profile(suite={"command": "false", "junit": None})
+        result = suite_of(self, project_with(self, {}, profile))
+        self.assertEqual(result["result"], "unproven")
+        self.assertEqual(result["reason"], suite.UNPROVEN_EXIT_ONLY)
+        self.assertEqual((result["failures"], result["pre_existing"], result["flaky"]), ([], [], []))
+        self.assertEqual((result["core"]["exit"], result["feature"]["exit"]), (1, 1))
+
+    def test_an_exit_only_suite_failing_on_feature_alone_is_a_failure(self):
+        profile = scratch.sample_profile(suite={"command": FEATURE_FAILS, "junit": None})
+        result = suite_of(self, project_with(self, {}, profile))
+        self.assertEqual(result["result"], "failures")
+        self.assertEqual((result["failures"], result["pre_existing"], result["flaky"]), (["suite"], [], []))
+
+    def test_two_reports_give_per_test_failures_and_rerun_only_the_failing_tests(self):
+        outside = scratch.temporary_folder(self, "lh-counter-")
+        counter, chosen = os.path.join(outside, "runs"), os.path.join(outside, "chosen")
+        rerun = "echo {{tests}} > {}; cp reports/rerun-unit.xml unit.xml; cp reports/rerun-api.xml api.xml".format(chosen)
+        work = two_report_project(
+            self,
+            counter,
+            {
+                "core-unit": {"test_a": "passed", "test_b": "passed"},
+                "core-api": {"test_c": "passed", "test_d": "passed"},
+                "feature-unit": {"test_a": "failed", "test_b": "passed"},
+                "feature-api": {"test_c": "passed", "test_d": "failed"},
+                "rerun-unit": {"test_a": "failed"},
+                "rerun-api": {"test_d": "failed"},
+            },
+            rerun,
+        )
+        result = suite_of(self, work)
+        self.assertEqual(result["result"], "failures")
+        self.assertEqual(result["failures"], ["tests.T.test_a", "tests.T.test_d"])
+        self.assertEqual(result["feature"]["tests"]["passed"], ["tests.T.test_b", "tests.T.test_c"])
+        self.assertEqual(read(outside, "chosen"), "tests.T.test_a tests.T.test_d\n")
+        self.assertEqual(runs_of(counter, "feature"), 1)
+
+    def test_a_report_folder_the_checkout_lacks_is_made_before_the_suite_runs(self):
+        reports = {"reports/{}.xml".format(build): junit({"test_a": "passed"}) for build in ("core", "feature")}
+        command = "cp reports/$LIGHTHOUSE_BUILD.xml .reports-out/unit.xml"
+        profile = scratch.sample_profile(suite={"command": command, "junit": ".reports-out/unit.xml"})
+
+        result = suite_of(self, project_with(self, reports, profile))
+
+        self.assertEqual(result["result"], "passed", result)
+        self.assertEqual(result["feature"]["tests"]["passed"], ["tests.T.test_a"])
+
+    def test_a_missing_report_of_two_is_named_as_the_problem(self):
+        counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
+        work = two_report_project(
+            self,
+            counter,
+            {
+                "core-unit": {"test_a": "passed"},
+                "feature-unit": {"test_a": "passed"},
+            },
+            None,
+        )
+        result = suite_of(self, work)
+        self.assertEqual(result["result"], "blocked")
+        self.assertIn("api.xml", result["reason"])
+        self.assertNotIn("unit.xml", result["reason"])
+
+    def test_the_profile_schema_accepts_a_list_of_reports(self):
+        self.assertEqual(schema_details(self, ["unit.xml", "api.xml"]), [])
+
+    def test_the_profile_schema_refuses_a_report_list_holding_a_number(self):
+        details = schema_details(self, ["unit.xml", 3])
+        self.assertEqual(len(details), 1)
+        self.assertIn("suite.junit[1]", details[0])
 
     def test_blocked_when_the_suite_cannot_start(self):
         command = 'if [ "$LIGHTHOUSE_BUILD" = feature ]; then lighthouse-no-such-program; fi'

@@ -10,7 +10,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 from contextlib import ExitStack
 from enum import Enum
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple, TypeVar
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, TypeVar
 
 from lighthouse_tool import credentials, noninteractive, process_tree
 from lighthouse_tool import repo as repository
@@ -33,6 +33,10 @@ CORE_STORE = "core-suites"
 STORED_SUITE_FIELDS = ("command", "junit", "rerun")
 RERUN_PLACEHOLDER = re.compile(r"\{(tests|names_regex|names)\}")
 SHELL_PIECE = re.compile(r"""\\.|'[^']*'?|"(?:\\.|[^"\\])*"?|[^\\'"]+""", re.S)
+UNPROVEN_EXIT_ONLY = (
+    "the suite failed on core and on FEATURE and writes no JUnit report, so lighthouse cannot tell whether this change "
+    "added a failure; name the suite's JUnit report in suite.junit"
+)
 Timed = TypeVar("Timed")
 
 
@@ -294,9 +298,11 @@ def step_command(profile: Dict[str, Any], step: str) -> Optional[str]:
     return command if isinstance(command, str) and command.strip() else None
 
 
-def junit_report(profile: Dict[str, Any]) -> Optional[str]:
+def junit_reports(profile: Dict[str, Any]) -> Optional[List[str]]:
     junit = profile["suite"].get("junit")
-    return junit if isinstance(junit, str) and junit.strip() else None
+    named = [junit] if isinstance(junit, str) else junit if isinstance(junit, list) else []
+    reports = [path for path in named if isinstance(path, str) and path.strip()]
+    return reports or None
 
 
 def rerun_template(profile: Dict[str, Any]) -> Optional[str]:
@@ -359,22 +365,48 @@ def prepare(
     return None
 
 
-def run_suite(profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str) -> SuiteRun:
-    junit = junit_report(profile)
-    report = os.path.join(worktree, junit) if junit else None
-    if report is not None:
+def clear_reports(worktree: str, reports: List[str]) -> None:
+    for junit in reports:
+        report = os.path.join(worktree, junit)
+        os.makedirs(os.path.dirname(report), exist_ok=True)
         discard(report)
+
+
+def read_reports(worktree: str, reports: List[str]) -> Dict[str, Optional[Report]]:
+    return {junit: read_report(os.path.join(worktree, junit)) for junit in reports}
+
+
+def merged_reports(reports: Iterable[Report]) -> Report:
+    listed = list(reports)
+    ids = list(dict.fromkeys(test_id for report in listed for test_id in report.tests))
+    return Report(
+        tests={test_id: any(report.tests.get(test_id, False) for report in listed) for test_id in ids},
+        names={test_id: name for report in reversed(listed) for test_id, name in report.names.items()},
+    )
+
+
+def unread_reports_problem(unread: List[str]) -> str:
+    if len(unread) == 1:
+        return "the JUnit report {} is missing or unreadable after the suite ran".format(unread[0])
+    return "the JUnit reports {} are missing or unreadable after the suite ran".format(", ".join(unread))
+
+
+def run_suite(profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str) -> SuiteRun:
+    reports = junit_reports(profile)
+    clear_reports(worktree, reports or [])
     outcome = run_step("suite", step_command(profile, "suite") or "", worktree, build, log_path, profile, hidden)
     if outcome.problem is not None:
         return SuiteRun(None, outcome.problem, None)
     if outcome.exit in UNRUNNABLE_EXITS:
         return SuiteRun(outcome.exit, "the suite command could not run: exit {}".format(outcome.exit), None)
-    if report is None:
+    if reports is None:
         return SuiteRun(outcome.exit, None, None)
-    found = read_report(report)
-    if found is None:
-        return SuiteRun(outcome.exit, "the JUnit report {} is missing or unreadable after the suite ran".format(junit), None)
-    return SuiteRun(outcome.exit, None, with_exit_status(found.tests, outcome.exit), found.names)
+    found = read_reports(worktree, reports)
+    unread = [junit for junit, report in found.items() if report is None]
+    if unread:
+        return SuiteRun(outcome.exit, unread_reports_problem(unread), None)
+    merged = merged_reports(report for report in found.values() if report is not None)
+    return SuiteRun(outcome.exit, None, with_exit_status(merged.tests, outcome.exit), merged.names)
 
 
 def with_exit_status(tests: Dict[str, bool], exit_status: Optional[int]) -> Dict[str, bool]:
@@ -432,12 +464,14 @@ def classify_by_test(first: SuiteRun, second: SuiteRun, baseline: Optional[Suite
     )
 
 
-def classify_by_exit(second: SuiteRun, baseline: Optional[SuiteRun]) -> Classification:
+def classify_by_exit(second: SuiteRun) -> Classification:
     if second.exit == 0:
         return Classification([], [], [WHOLE_SUITE])
-    if baseline is not None and baseline.exit != 0:
-        return Classification([], [WHOLE_SUITE], [])
     return Classification([WHOLE_SUITE], [], [])
+
+
+def fails_on_both_builds_without_report(first: SuiteRun, second: SuiteRun, baseline: Optional[SuiteRun]) -> bool:
+    return first.tests is None and second.exit != 0 and baseline is not None and baseline.exit != 0
 
 
 def no_baseline_reason(core_problem: Optional[str], core_run: Optional[SuiteRun]) -> Optional[str]:
@@ -572,22 +606,24 @@ def run_failed_tests(
     profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str, first: SuiteRun
 ) -> Optional[SuiteRun]:
     template = rerun_template(profile)
-    junit = junit_report(profile)
+    reports = junit_reports(profile)
     names = first.names or {}
     failing = sorted(failed_ids(first))
-    if template is None or quoted_placeholders(template) or junit is None or not failing:
+    if template is None or quoted_placeholders(template) or reports is None or not failing:
         return None
     if any(test_id not in names for test_id in failing):
         return None
-    report = os.path.join(worktree, junit)
-    discard(report)
+    clear_reports(worktree, reports)
     outcome = run_step("rerun", filled_rerun(template, failing, names), worktree, build, log_path, profile, hidden)
     if outcome.problem is not None or outcome.exit in UNRUNNABLE_EXITS:
         return None
-    found = read_report(report)
-    if found is None or any(test_id not in found.tests for test_id in failing):
+    written = [report for report in read_reports(worktree, reports).values() if report is not None]
+    if not written:
         return None
-    return SuiteRun(outcome.exit, None, with_exit_status(found.tests, outcome.exit), found.names)
+    merged = merged_reports(written)
+    if any(test_id not in merged.tests for test_id in failing):
+        return None
+    return SuiteRun(outcome.exit, None, with_exit_status(merged.tests, outcome.exit), merged.names)
 
 
 def rerun_suite(
@@ -674,7 +710,7 @@ def both_builds(
     if runs_isolated(profile):
         core_built, feature_built = process_tree.in_parallel([build_core, build_feature])
         return core_built, feature_built
-    if junit_report(profile) is not None:
+    if junit_reports(profile) is not None:
         core_built = build_core()
         return core_built, build_feature()
     feature_built = build_feature()
@@ -716,7 +752,9 @@ def compare_builds(
             "blocked", "FEATURE's suite cannot run on its rerun: " + second.problem, NOTHING_FOUND, core, feature
         )
     baseline = core_built.run if baseline_reason is None else None
-    found = classify_by_test(first, second, baseline) if first.tests is not None else classify_by_exit(second, baseline)
+    if fails_on_both_builds_without_report(first, second, baseline):
+        return suite_result("unproven", UNPROVEN_EXIT_ONLY, NOTHING_FOUND, core, feature)
+    found = classify_by_test(first, second, baseline) if first.tests is not None else classify_by_exit(second)
     return suite_result("failures" if found.failures else "passed", baseline_reason, found, core, feature)
 
 

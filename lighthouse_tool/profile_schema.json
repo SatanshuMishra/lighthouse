@@ -9,7 +9,7 @@
         "type": "object",
         "required": {
           "command": {"type": "string"},
-          "junit": {"type": ["string", "null"]}
+          "junit": {"type": ["string", "null", "list"], "items": {"type": "string"}}
         },
         "optional": {
           "rerun": {"type": ["string", "null"]},

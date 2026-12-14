@@ -8,6 +8,19 @@ from tests import scratch
 PROFILE_PATH = ".lighthouse/profile.json"
 EXITED_START_SECONDS = 8
 MEASURED_UPGRADE = {"field": "measured", "detail": "measured is not set, and lighthouse:doctor writes it"}
+UNREPORTED_RERUN_UPGRADE = {
+    "field": "suite.junit",
+    "detail": (
+        "suite.rerun is set but suite.junit names no JUnit report, so lighthouse reruns the whole suite instead of "
+        "the failing tests; lighthouse:doctor writes the report or clears suite.rerun"
+    ),
+}
+RERUNNING_SUITE = {
+    "command": "python3 -m unittest discover",
+    "junit": None,
+    "rerun": "python3 -m unittest {tests}",
+    "isolated": True,
+}
 
 
 def profile_check(test, work):
@@ -68,7 +81,7 @@ class ProfileCheckTest(unittest.TestCase):
             work,
             scratch.sample_profile(
                 sources=["pyproject.toml", ".github/workflows/ci.yml"],
-                suite={**scratch.sample_profile()["suite"], "rerun": "python3 -m unittest {tests}", "isolated": True},
+                suite={**RERUNNING_SUITE, "junit": ".lighthouse/junit.xml"},
                 surfaces=[surface],
                 credentials={"file": None, "names": {"APP_USER": {"production": False}}},
                 facts={"start_port": {"value": None, "confirmed": False, "recheck": "read src/app.py"}},
@@ -302,6 +315,32 @@ class ProfileCheckTest(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertEqual(report["problems"], [])
         self.assertEqual([item["field"] for item in report["upgrades"]], ["suite.rerun", "suite.isolated", "measured"])
+
+    def test_profile_lists_a_rerun_without_a_junit_report_as_an_upgrade(self):
+        for unreported in [None, "", "  ", [], [""]]:
+            with self.subTest(junit=unreported):
+                work, _ = scratch.make_repo(self)
+                suite = {**RERUNNING_SUITE, "junit": unreported}
+                scratch.write_profile(work, scratch.sample_profile(suite=suite))
+
+                _, report, _ = profile_check(self, work)
+
+                self.assertIn(UNREPORTED_RERUN_UPGRADE, report["upgrades"])
+
+    def test_profile_lists_no_junit_upgrade_when_the_rerun_has_a_report_or_no_rerun_is_set(self):
+        suites = [
+            {**RERUNNING_SUITE, "junit": ".lighthouse/junit.xml"},
+            {**RERUNNING_SUITE, "junit": [".lighthouse/junit-unit.xml", ".lighthouse/junit-e2e.xml"]},
+            {**RERUNNING_SUITE, "rerun": None},
+        ]
+        for suite in suites:
+            with self.subTest(suite=suite):
+                work, _ = scratch.make_repo(self)
+                scratch.write_profile(work, scratch.sample_profile(suite=suite))
+
+                _, report, _ = profile_check(self, work)
+
+                self.assertNotIn("suite.junit", [item["field"] for item in report["upgrades"]])
 
     def test_profile_rejects_a_mistyped_measurement(self):
         work, _ = scratch.make_repo(self)

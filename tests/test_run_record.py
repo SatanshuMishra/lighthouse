@@ -491,6 +491,18 @@ class SignedInRunRecordTest(unittest.TestCase):
         self.assertEqual(summary["child_exit"], child_record(launch)["exit"])
 
 
+class SuiteSummaryTest(unittest.TestCase):
+    def test_keeps_an_unproven_suite_result(self):
+        results = scratch.temporary_folder(self, "lh-results-")
+        reason = "the suite failed on core and on FEATURE and writes no JUnit report"
+        suite = {"result": "unproven", "reason": reason, "failures": [], "pre_existing": [], "flaky": [], "core": None, "feature": None}
+        with open(os.path.join(results, "suite.json"), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(suite) + "\n")
+        summary = run_record.suite_summary(results)
+        self.assertEqual((summary["result"], summary["reason"]), ("unproven", reason))
+        self.assertEqual((summary["failures"], summary["pre_existing"], summary["flaky"]), (0, 0, 0))
+
+
 class TranscriptReadingTest(unittest.TestCase):
     def test_truncated_marks_keep_the_run(self):
         real_claude.require_claude()

@@ -26,10 +26,26 @@ class SkillInitDoctorTest(unittest.TestCase):
             self.assertIn("suite.rerun", text, name)
             self.assertIn("python3 -m unittest {tests}", text, name)
             self.assertRegex(text, re.compile(r"pytest, suite\.command plus --lf"), name)
-            self.assertRegex(text, re.compile(r"jest and vitest, suite\.command plus -t \{names_regex\}"), name)
-            self.assertRegex(text, re.compile(r"go test, suite\.command plus -run \{names_regex\}"), name)
+            self.assertRegex(text, re.compile(r"jest and vitest whose command writes a JUnit report, suite\.command plus -t \{names_regex\}"), name)
+            self.assertRegex(text, re.compile(r"go test whose command writes a JUnit report, suite\.command plus -run \{names_regex\}"), name)
             self.assertIn("writing the same JUnit report as suite.command", text, name)
             self.assertIn("null for any runner without a way to select failures", text, name)
+
+    def test_init_and_doctor_make_the_suite_write_a_junit_report_with_the_runners_own_reporter(self):
+        for name in ["init", "doctor"]:
+            text = scratch.skill_text(name)
+
+            for reporter in [
+                "Node's test runner: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=.lighthouse/junit.xml",
+                "pytest: --junitxml=.lighthouse/junit.xml",
+                "vitest: --reporter=default --reporter=junit --outputFile.junit=.lighthouse/junit.xml",
+                "jest: --reporters=default --reporters=jest-junit only when jest-junit is already a dependency",
+            ]:
+                self.assertIn(reporter, text, name)
+            self.assertIn("adding the runner's built-in JUnit reporter to suite.command and suite.rerun, never a new dependency", text, name)
+            self.assertIn("leave junit null and set suite.rerun to null, because lighthouse uses a rerun template only with a JUnit report", text, name)
+            self.assertIn("or the list of paths when the suite runs several commands, each writing its own", text, name)
+            self.assertNotIn("when the project already writes one", text, name)
 
     def test_init_and_doctor_set_isolated_only_when_isolated(self):
         for name in ["init", "doctor"]:
@@ -79,6 +95,15 @@ class SkillInitDoctorTest(unittest.TestCase):
         text = scratch.skill_text("doctor")
 
         self.assertIn("retired: remove suite.timeout_minutes from the profile", text)
+
+
+class CompoundSuites(unittest.TestCase):
+    def test_init_and_doctor_join_several_commands_so_each_one_runs(self):
+        for name in ("init", "doctor"):
+            with self.subTest(skill=name):
+                text = scratch.skill_text(name)
+                self.assertIn("status=0; <first command> || status=$?; <second command> || status=$?; exit $status", text)
+                self.assertIn("never with &&", text)
 
 
 if __name__ == "__main__":
