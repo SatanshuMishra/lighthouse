@@ -1,13 +1,14 @@
 import json
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from lighthouse_tool import credentials
+from lighthouse_tool import credentials, process_tree, suite, test_bounds, wait
 from lighthouse_tool import profile as profiles
 from lighthouse_tool import repo as repository
-from lighthouse_tool import suite, test_bounds
 from lighthouse_tool.repo import Parser, Refusal, require_root
 
 Outcome = Tuple[int, Optional[str], Optional[str]]
@@ -23,6 +24,12 @@ SIGN_IN_FIX = (
     " where the project's tests read it, and exits 0 only once signed in"
 )
 Signing = Tuple[int, str, Optional[str]]
+SignedIn = Optional[Tuple[int, str]]
+READINESS_BOUND_SECONDS = 600
+HOLDER_PREFIX = "lighthouse-readiness-"
+HOLDER_NAME = re.compile(re.escape(HOLDER_PREFIX) + r"([0-9]+)-[^-]+")
+HEAD_FOLDER = "head"
+WORKTREE_LINE = "worktree "
 
 
 def readiness_parser() -> Parser:
@@ -156,8 +163,9 @@ def sign_in_items(root: str, profile: Dict[str, Any]) -> List[Item]:
     commandless = [commandless_item(name) for _, name, command in signing if command is None]
     if not commanded:
         return commandless
-    holder = tempfile.mkdtemp(prefix="lighthouse-readiness-")
-    worktree = os.path.join(holder, "head")
+    reclaim_stale_holders(root)
+    holder = tempfile.mkdtemp(prefix="{}{}-".format(HOLDER_PREFIX, os.getpid()))
+    worktree = os.path.join(holder, HEAD_FOLDER)
     try:
         added, _, error = repository.git(root, ["worktree", "add", "--quiet", "--detach", worktree, "HEAD"])
         if added != 0:
@@ -168,6 +176,39 @@ def sign_in_items(root: str, profile: Dict[str, Any]) -> List[Item]:
         repository.git(root, ["worktree", "remove", "--force", worktree])
         repository.git(root, ["worktree", "prune"])
         shutil.rmtree(holder, ignore_errors=True)
+
+
+def owner_of(holder: str) -> Optional[int]:
+    named = HOLDER_NAME.fullmatch(os.path.basename(holder))
+    return int(named.group(1)) if named else None
+
+
+def is_stale(holder: str) -> bool:
+    owner = owner_of(holder)
+    return owner is not None and not process_tree.runs_as_ours(owner)
+
+
+def registered_holders(root: str) -> List[str]:
+    code, porcelain, _ = repository.git(root, ["worktree", "list", "--porcelain"])
+    listed = [line[len(WORKTREE_LINE):] for line in porcelain.splitlines() if line.startswith(WORKTREE_LINE)]
+    return [os.path.dirname(path) for path in listed if os.path.basename(path) == HEAD_FOLDER] if code == 0 else []
+
+
+def temporary_holders() -> List[str]:
+    folder = tempfile.gettempdir()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    return [os.path.join(folder, name) for name in names if name.startswith(HOLDER_PREFIX)]
+
+
+def reclaim_stale_holders(root: str) -> None:
+    candidates = [*registered_holders(root), *temporary_holders()]
+    stale = {os.path.realpath(holder) for holder in candidates if is_stale(holder)}
+    for holder in stale:
+        shutil.rmtree(holder, ignore_errors=True)
+    repository.git(root, ["worktree", "prune"])
 
 
 def product_item(commanded: List[Signing], problem: str) -> Item:
@@ -193,7 +234,8 @@ def answered_before_start(worktree: str, profile: Dict[str, Any], start_log: str
     ready = profiles.section(profile, "start").get("ready")
     if suite.step_command(profile, "start") is None or not isinstance(ready, str):
         return None
-    return ready if profiles.ready_check(worktree, ready, start_log)() else None
+    deadline = wait.deadline_after(READINESS_BOUND_SECONDS)
+    return ready if profiles.ready_check(worktree, ready, start_log, deadline)() else None
 
 
 def signed_in_items(
@@ -211,26 +253,51 @@ def signed_in_items(
         failed = "{} in a worktree of HEAD".format(unprepared)
         return [product_item(commanded, with_detail(failed, last_logged_line(prepare_log, hidden)))]
     distinct = {command: index for index, _, command in reversed(commanded)}
+    deadline = wait.deadline_after(READINESS_BOUND_SECONDS)
     _, _, results = profiles.while_started(
         worktree,
         profile,
         start_log,
         lambda: signed_in_by_command(root, profile, worktree, distinct),
+        deadline,
     )
     if results is None:
-        unready = "the product started from HEAD never answered its ready check"
-        return [product_item(commanded, with_detail(unready, last_logged_line(start_log, hidden)))]
-    return [
-        failed_item(name, results[command][0], credentials.redacted(results[command][1], hidden))
-        for _, name, command in commanded
-        if command is not None and results[command][0] != 0
-    ]
+        return [product_item(commanded, with_detail(unready_reason(deadline), last_logged_line(start_log, hidden)))]
+    outcomes = [(name, results[command]) for _, name, command in commanded if command is not None]
+    return [unsigned_item(name, outcome, hidden) for name, outcome in outcomes if outcome is None or outcome[0] != 0]
+
+
+def unsigned_item(name: str, outcome: SignedIn, hidden: credentials.Secrets) -> Item:
+    if outcome is None:
+        return unfinished_item(name)
+    code, line = outcome
+    return failed_item(name, code, credentials.redacted(line, hidden))
+
+
+def unready_reason(deadline: Optional[float]) -> str:
+    if wait.has_passed(deadline):
+        return "the product started from HEAD did not answer its ready check within {} seconds".format(
+            READINESS_BOUND_SECONDS
+        )
+    return "the product started from HEAD never answered its ready check"
 
 
 def signed_in_by_command(
     root: str, profile: Dict[str, Any], worktree: str, distinct: Dict[Optional[str], int]
-) -> Dict[Optional[str], Tuple[int, str]]:
-    return {command: credentials.signed_in(root, profile, index, worktree, {}) for command, index in distinct.items()}
+) -> Dict[Optional[str], SignedIn]:
+    return {command: bounded_sign_in(root, profile, worktree, index) for command, index in distinct.items()}
+
+
+def bounded_sign_in(root: str, profile: Dict[str, Any], worktree: str, index: int) -> SignedIn:
+    try:
+        return credentials.signed_in(root, profile, index, worktree, {}, READINESS_BOUND_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def unfinished_item(name: str) -> Item:
+    unfinished = "Signing in to {} did not finish within {} seconds".format(name, READINESS_BOUND_SECONDS)
+    return item(SIGN_IN_KIND, name, "{}; {}.".format(unfinished, SIGN_IN_FIX))
 
 
 def failed_item(name: str, code: int, line: str) -> Item:

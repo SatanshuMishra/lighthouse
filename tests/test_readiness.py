@@ -1,8 +1,15 @@
 import json
 import os
+import signal
 import socket
 import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 import unittest
+from typing import NamedTuple
 from unittest import mock
 
 from lighthouse_tool import readiness as readiness_module
@@ -37,6 +44,7 @@ SIGNED_IN_USER = "rightful-user-value"
 WRONG_USER = "wrong-user-value"
 
 SERVE = """import http.server
+import os
 import sys
 import urllib.parse
 
@@ -56,7 +64,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
 
 server = http.server.HTTPServer(("127.0.0.1", port), Answer)
 with open(marker, "w", encoding="utf-8") as started:
-    started.write("started")
+    started.write(str(os.getpid()))
 server.serve_forever()
 """.format(user=SIGNED_IN_USER)
 
@@ -77,39 +85,128 @@ print("signed in as {}".format(user))
 """
 
 
+BLOCK = """import os
+import select
+import sys
+
+with open(sys.argv[2], "w", encoding="utf-8") as started:
+    started.write(str(os.getpid()))
+select.select([], [], [])
+"""
+
+BOUND_SECONDS = 3
+RETURN_LIMIT_SECONDS = 60
+GONE_SECONDS = 10
+POLL_SECONDS = 0.05
+
+
+class Product(NamedTuple):
+    port: int
+    marker: str
+    start: str
+    sign_in: str
+
+    @property
+    def signing(self):
+        return self.marker + "-sign-in"
+
+    def profile(self, **overrides):
+        surface = {
+            **scratch.sample_profile()["surfaces"][0],
+            "name": "web",
+            "sign_in": {"method": "command", "command": "python3 {} {} {}".format(self.sign_in, self.port, self.signing)},
+            "credentials": ["APP_USER"],
+        }
+        start = {
+            "command": "python3 {} {} {}".format(self.start, self.port, self.marker),
+            "ready": "http://127.0.0.1:{}/".format(self.port),
+        }
+        return bounded_profile(start=start, surfaces=[surface], **overrides)
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
 
 
-def signing_in_setting(test, user):
-    port = free_port()
-    marker = os.path.join(scratch.make_home(test), "started")
-    surface = {
-        **scratch.sample_profile()["surfaces"][0],
-        "name": "web",
-        "sign_in": {"method": "command", "command": "python3 sign_in.py {}".format(port)},
-        "credentials": ["APP_USER"],
-    }
-    profile = bounded_profile(
-        start={"command": "python3 serve.py {} {}".format(port, marker), "ready": "http://127.0.0.1:{}/".format(port)},
-        surfaces=[surface],
-    )
-    work, home, _ = setting(test, profile)
-    scratch.commit_files(work, {"serve.py": SERVE, "sign_in.py": SIGN_IN}, "add the product and its sign-in")
+def product_of(test, start="serve.py", sign_in="sign_in.py"):
+    return Product(free_port(), os.path.join(scratch.make_home(test), "started"), start, sign_in)
+
+
+def signing_in_setting(test, user, product=None, **overrides):
+    chosen = product or product_of(test)
+    work, home, _ = setting(test, chosen.profile(**overrides))
+    files = {"serve.py": SERVE, "sign_in.py": SIGN_IN, "block.py": BLOCK}
+    scratch.commit_files(work, files, "add the product and its sign-in")
     folder = state_folder(home, work)
     os.makedirs(folder, mode=0o700)
     path = os.path.join(folder, "credentials.env")
     with open(path, "w", encoding="utf-8") as handle:
         handle.write("APP_USER={}\n".format(user))
     os.chmod(path, 0o600)
-    return work, home, marker
+    return work, home, chosen.marker
 
 
 def open_items_at_home(work, home):
     with mock.patch.dict(os.environ, {"HOME": home}):
         return readiness_module.open_items(work, None)
+
+
+def within(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(POLL_SECONDS)
+    return condition()
+
+
+def pid_in(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read().strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() else None
+
+
+def is_gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def stopped(pid):
+    if pid is not None and not is_gone(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
+def worktree_paths(work):
+    porcelain = scratch.run_git(work, "worktree", "list", "--porcelain")
+    return [os.path.realpath(line[len("worktree "):]) for line in porcelain.splitlines() if line.startswith("worktree ")]
+
+
+def holder_folders(temporary):
+    return [name for name in os.listdir(temporary) if name.startswith("lighthouse-readiness-")]
+
+
+def stopped_at_cleanup(test, *markers):
+    for marker in markers:
+        test.addCleanup(lambda path=marker: stopped(pid_in(path)))
+
+
+def readiness_in(test, work, home, temporary=None):
+    folder = temporary or scratch.temporary_folder(test, "lh-temporary-")
+    found = []
+    worker = threading.Thread(target=lambda: found.append(open_items_at_home(work, home)), daemon=True)
+    with mock.patch.object(tempfile, "tempdir", folder):
+        worker.start()
+        worker.join(RETURN_LIMIT_SECONDS)
+    test.assertFalse(worker.is_alive(), "readiness did not return within {} seconds".format(RETURN_LIMIT_SECONDS))
+    return found[0], folder
 
 
 def readiness(test, work, env):
@@ -223,6 +320,58 @@ class ReadinessTest(unittest.TestCase):
 
         self.assertEqual(found, [])
         self.assertTrue(os.path.exists(marker))
+
+    def test_a_never_ready_product_is_an_open_item_within_the_bound(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER, product_of(self, start="block.py"))
+        stopped_at_cleanup(self, marker)
+
+        with mock.patch.object(readiness_module, "READINESS_BOUND_SECONDS", BOUND_SECONDS):
+            found, _ = readiness_in(self, work, home)
+
+        unready = "the product started from HEAD did not answer its ready check within {} seconds".format(BOUND_SECONDS)
+        question = "Sign-in was not tried because {}; fix that so readiness can sign in.".format(unready)
+        self.assertEqual(found, [{"kind": "sign-in", "name": "web", "question": question, "file": None}])
+
+    def test_a_sign_in_that_never_ends_is_an_open_item_within_the_bound(self):
+        product = product_of(self, sign_in="block.py")
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER, product)
+        stopped_at_cleanup(self, marker, product.signing)
+
+        with mock.patch.object(readiness_module, "READINESS_BOUND_SECONDS", BOUND_SECONDS):
+            found, _ = readiness_in(self, work, home)
+
+        question = "Signing in to web did not finish within {} seconds; {}.".format(
+            BOUND_SECONDS, readiness_module.SIGN_IN_FIX
+        )
+        self.assertEqual(found, [{"kind": "sign-in", "name": "web", "question": question, "file": None}])
+        self.assertTrue(within(lambda: is_gone(pid_in(product.signing)), GONE_SECONDS))
+
+    def test_a_later_readiness_reclaims_what_a_killed_one_left(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        never_ready = product_of(self, start="block.py")
+        never_ready_profile = scratch.write_profile(scratch.make_home(self), never_ready.profile())
+        temporary = scratch.temporary_folder(self, "lh-temporary-")
+        stopped_at_cleanup(self, marker, never_ready.marker)
+        killed = subprocess.Popen(
+            [sys.executable, scratch.LIGHTHOUSE, "readiness", "--repo", work, "--profile", never_ready_profile],
+            env={**scratch.environment(home), "TMPDIR": temporary},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(killed.wait)
+        self.addCleanup(killed.kill)
+        self.assertTrue(within(lambda: pid_in(never_ready.marker) is not None, RETURN_LIMIT_SECONDS))
+        killed.kill()
+        killed.wait()
+        stopped(pid_in(never_ready.marker))
+        self.assertEqual((len(worktree_paths(work)), len(holder_folders(temporary))), (2, 1))
+
+        found, _ = readiness_in(self, work, home, temporary)
+
+        self.assertEqual(found, [])
+        self.assertEqual(worktree_paths(work), [os.path.realpath(work)])
+        self.assertEqual(holder_folders(temporary), [])
 
     def test_answer_keeps_text_that_only_looks_like_a_number(self):
         work, home, env = setting(self, scratch.sample_profile())
