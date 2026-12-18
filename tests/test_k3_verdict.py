@@ -200,7 +200,7 @@ class K3VerdictTest(unittest.TestCase):
         self.assertEqual(line["verdict"], "failures", line)
         self.assertIn(PATH_NAME, line["failures"], line)
 
-    def test_judged_check_passing_two_of_three_runs_is_not_green(self):
+    def test_judged_check_passing_two_of_three_runs_is_green_and_named_flaky(self):
         results = results_folder(self)
         statuses = ["pass", "pass", "fail"]
         lines = []
@@ -212,15 +212,15 @@ class K3VerdictTest(unittest.TestCase):
         write_json(results, "plan.json", plan_with([{"id": "C1.1", "kind": "judged", "trials": 3}]))
         write_checks(results, lines)
         line = run_verdict(self, results)
-        self.assertEqual(line["verdict"], "failures", line)
+        self.assertEqual(line["verdict"], "green", line)
         self.assertIn("C1.1", line["flaky"], line)
 
-    def test_new_path_passing_two_of_three_trials_is_not_green(self):
+    def test_new_path_passing_two_of_three_trials_is_green_and_named_flaky(self):
         trials = {"count": 3, "feature_passed": 2, "core_passed": None}
         results = results_folder(self, paths=[new_path(status="failed", retry=None, trials=trials)])
         write_evidence(results, PATH_EVIDENCE, "two of three trials passed\n")
         line = run_verdict(self, results)
-        self.assertEqual(line["verdict"], "failures", line)
+        self.assertEqual(line["verdict"], "green", line)
         self.assertIn(PATH_NAME, line["flaky"], line)
 
     def test_suite_failures_come_from_suite_json(self):

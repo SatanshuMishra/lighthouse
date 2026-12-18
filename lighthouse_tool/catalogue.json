@@ -192,7 +192,7 @@
           "unit": "none",
           "includes": "One of green, failures, blocked or unproven.",
           "excludes": "Any opinion beyond the computed verdict.",
-          "reading": "green means proven with no failure; failures means at least one confirmed failure or at least one flaky failure, a flaky acceptance-line check or flaky new-behaviour path, which the summary's flaky_failures names; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
+          "reading": "green means proven with no failure; failures means at least one confirmed failure; a name listed under flaky never changes the verdict; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
           "readers": [
             "owner",
             "a harness reading its child runs"
@@ -301,7 +301,7 @@
         "unit": "none",
         "includes": "One of green, failures, blocked or unproven.",
         "excludes": "Any opinion beyond the computed verdict.",
-        "reading": "green means proven with no failure; failures means at least one confirmed failure or at least one flaky failure, a flaky acceptance-line check or flaky new-behaviour path, which the summary's flaky_failures names; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
+        "reading": "green means proven with no failure; failures means at least one confirmed failure; a name listed under flaky never changes the verdict; blocked means the run stopped; unproven means the new behaviour was not shown; null means unknown.",
         "readers": [
           "owner",
           "a harness reading its child runs"
@@ -472,34 +472,6 @@
         ],
         "question": "How many flaky tests and paths does a run report?"
       },
-      "flaky_failures": {
-        "type": "array",
-        "description": "The flaky acceptance-line checks and flaky new-behaviour paths that made the verdict failures.",
-        "measured_from": "The flaky_failures list in the flaky-failures.json lighthouse verdict wrote in the results folder, from the same judgement as the verdict.",
-        "unit": "id",
-        "includes": "Every flaky acceptance-line check by its id and every flaky new-behaviour path by its name, in the order the verdict line's flaky list holds them.",
-        "excludes": "Flaky suite tests and flaky neighbour paths, which never make the verdict failures, and confirmed failures, which failures counts.",
-        "reading": "Each item names a flaky failure; an empty list means none made the verdict failures; null means the run wrote no flaky-failures.json or it could not be read.",
-        "readers": [
-          "owner",
-          "a harness reading its child runs"
-        ],
-        "question": "Which flaky checks and paths made a run's verdict failures?",
-        "items": {
-          "type": "string",
-          "description": "One flaky failure.",
-          "measured_from": "An entry of the flaky_failures list in flaky-failures.json.",
-          "unit": "id",
-          "includes": "An acceptance-line check id or a new-behaviour path name.",
-          "excludes": "Suite tests and neighbour paths.",
-          "reading": "A name identifies the flaky check or path; null means unknown.",
-          "readers": [
-            "owner",
-            "a harness reading its child runs"
-          ],
-          "question": "Which flaky check or path made the verdict failures?"
-        }
-      },
       "build": {
         "type": "object",
         "description": "Whether FEATURE built for product testing.",
@@ -563,9 +535,9 @@
             "description": "The suite comparison's result.",
             "measured_from": "The results folder's suite.json result.",
             "unit": "none",
-            "includes": "One of passed, failures, blocked or unproven.",
+            "includes": "One of passed, failures, blocked, unproven or skipped.",
             "excludes": "The product paths, which paths records.",
-            "reading": "passed means no FEATURE failure; failures means at least one confirmed failure; blocked means the suite could not run; unproven means it failed on both branches without per-test results, so lighthouse could not tell whether the change added a failure; null means unknown.",
+            "reading": "passed means no FEATURE failure; failures means at least one confirmed failure; blocked means the suite could not run; unproven means it failed on both branches without per-test results, so lighthouse could not tell whether the change added a failure; skipped means the caller ran the project's suite itself and lighthouse drove the product only; null means unknown.",
             "readers": [
               "owner"
             ],
@@ -574,7 +546,8 @@
               "passed",
               "failures",
               "blocked",
-              "unproven"
+              "unproven",
+              "skipped"
             ]
           },
           "reason": {

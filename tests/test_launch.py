@@ -145,6 +145,12 @@ def platform_keep_awake():
 
 
 class LaunchTest(unittest.TestCase):
+    def test_no_suite_is_forwarded_to_the_child(self):
+        options = launch_tool.parser().parse_args(
+            ["--repo", "/r", "--core", "main", "--feature", "feat/x", "--results", "/out", "--no-suite", "--no-pr"]
+        )
+        self.assertEqual(launch_tool.test_flags(options)[-2:], ["--no-pr", "--no-suite"])
+
     def test_launch_refuses_no_pr_beside_final(self):
         repo, _ = scratch.make_repo(self)
         wrapper = recording_wrapper(self)

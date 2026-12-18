@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from lighthouse_tool import process_tree, suite
 from lighthouse_tool import profile as profile_tool
@@ -279,7 +280,45 @@ FEATURE_FAILS = 'test "$LIGHTHOUSE_BUILD" = core'
 CLEAN_REPORT = "cp reports/clean.xml report.xml"
 
 
+TURN_IS_HELD = (
+    "python3 -c \"import fcntl, os, sys; "
+    "descriptor = os.open(os.path.join(os.environ['HOME'], '.mitosis', 'test-run.lock'), os.O_RDWR | os.O_CREAT, 0o644)\n"
+    "try:\n    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+    "except BlockingIOError:\n    sys.exit(0)\n"
+    "sys.exit(1)\""
+)
+
+
 class SuiteTest(unittest.TestCase):
+    def test_the_suite_runs_inside_the_shared_test_run_turn(self):
+        profile = scratch.sample_profile(suite={"command": TURN_IS_HELD, "junit": None})
+        result = suite_of(self, project_with(self, {}, profile))
+        self.assertEqual(result["result"], "passed", result)
+
+    def test_no_suite_writes_a_skipped_result_and_runs_nothing(self):
+        counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
+        profile = scratch.sample_profile(suite={"command": counting_suite(counter), "junit": None})
+        work = project_with(self, {}, profile)
+        results = results_folder(self)
+        arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results, "--no-suite"]
+        with mock.patch.dict(os.environ, {"HOME": scratch.make_home(self)}):
+            code, _, stderr = suite.run(arguments)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(
+            json.loads(read(results, "suite.json")),
+            {
+                "result": "skipped",
+                "reason": "the caller runs the project's suite (--no-suite); lighthouse drove the product only",
+                "failures": [],
+                "pre_existing": [],
+                "flaky": [],
+                "core": None,
+                "feature": None,
+            },
+        )
+        self.assertEqual((runs_of(counter, "core"), runs_of(counter, "feature")), (0, 0))
+        self.assertTrue(os.path.isfile(os.path.join(results, "commits.json")))
+
     def test_counts_a_new_failure(self):
         work = junit_project(
             self,

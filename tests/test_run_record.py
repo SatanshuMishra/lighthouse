@@ -502,6 +502,15 @@ class SuiteSummaryTest(unittest.TestCase):
         self.assertEqual((summary["result"], summary["reason"]), ("unproven", reason))
         self.assertEqual((summary["failures"], summary["pre_existing"], summary["flaky"]), (0, 0, 0))
 
+    def test_keeps_a_skipped_suite_result(self):
+        results = scratch.temporary_folder(self, "lh-results-")
+        reason = "the caller runs the project's suite (--no-suite); lighthouse drove the product only"
+        suite = {"result": "skipped", "reason": reason, "failures": [], "pre_existing": [], "flaky": [], "core": None, "feature": None}
+        with open(os.path.join(results, "suite.json"), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(suite) + "\n")
+        summary = run_record.suite_summary(results)
+        self.assertEqual((summary["result"], summary["reason"]), ("skipped", reason))
+
 
 class TranscriptReadingTest(unittest.TestCase):
     def test_truncated_marks_keep_the_run(self):

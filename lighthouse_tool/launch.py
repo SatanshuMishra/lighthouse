@@ -35,7 +35,7 @@ DEFAULT_BASH_TIMEOUT = "BASH_DEFAULT_TIMEOUT_MS"
 EFFORT_VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL"
 UNATTENDED_VARIABLE = "HARNESS_UNATTENDED"
 UNATTENDED = "1"
-SWITCHES = ("final", "no_pr")
+SWITCHES = ("final", "no_pr", "no_suite")
 ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
 
@@ -176,19 +176,39 @@ def run(argv: List[str]) -> Outcome:
             return refused(claimed, reason, run_record.finished(recording, claimed, ending))
     except Interrupted as stopped:
         interruption.end()
-        return interrupted(recording, claimed, stopped.number)
+        return interrupted(recording, claimed, stopped.number, located.root)
     finally:
         restored(previous)
 
 
-def interrupted(recording: Optional[run_record.Recording], claimed: Optional[str], number: int) -> Outcome:
+def interrupted(
+    recording: Optional[run_record.Recording], claimed: Optional[str], number: int, root: Optional[str]
+) -> Outcome:
     name = signal.Signals(number).name
     reason = "lighthouse launch was interrupted by {}".format(name)
     line = blocked_text(reason)
     warnings = run_record.finished(recording, claimed, run_record.Ending(line, reason, None, None, interrupted=name))
     left = left_blocked_line(claimed, reason) if claimed is not None else ()
-    told = with_warnings("lighthouse launch: {}".format(reason), (*warnings, *left))
+    aside = set_aside(root, claimed) if claimed is not None else ()
+    told = with_warnings("lighthouse launch: {}".format(reason), (*warnings, *left, *aside))
     return process_tree.SIGNAL_EXIT_BASE + number, line, told
+
+
+def set_aside(root: Optional[str], claimed: str) -> Tuple[str, ...]:
+    released = released_worktrees(root, claimed) if root is not None else ()
+    try:
+        moved = run_files.set_aside(claimed)
+    except (Refusal, OSError) as problem:
+        return (*released, "lighthouse launch: cannot set the results folder {} aside: {}".format(claimed, problem))
+    return (*released, "lighthouse launch: the interrupted run's results folder is set aside at {}".format(moved))
+
+
+def released_worktrees(root: str, claimed: str) -> Tuple[str, ...]:
+    try:
+        suite.release_worktrees(root, claimed)
+    except (Refusal, OSError) as problem:
+        return ("lighthouse launch: cannot release the worktrees in {}: {}".format(claimed, problem),)
+    return ()
 
 
 def run_id_of(recording: Optional[run_record.Recording], options: argparse.Namespace) -> str:

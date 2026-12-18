@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from enum import Enum
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, TypeVar
 
-from lighthouse_tool import credentials, noninteractive, process_tree
+from lighthouse_tool import credentials, noninteractive, process_tree, turn
 from lighthouse_tool import repo as repository
 from lighthouse_tool.records import write_atomically
 from lighthouse_tool.repo import Parser, Refusal, checked_git, require_root
@@ -78,6 +78,7 @@ class FeatureBuild(NamedTuple):
 
 NOTHING_FOUND = Classification([], [], [])
 CORE_NOT_RUN = CoreBuild(None, None, None)
+SKIPPED_REASON = "the caller runs the project's suite (--no-suite); lighthouse drove the product only"
 
 
 def parser(subcommand: str) -> Parser:
@@ -89,6 +90,7 @@ def parser(subcommand: str) -> Parser:
         arguments.add_argument("--feature", required=True)
     if subcommand == "suite":
         arguments.add_argument("--profile")
+        arguments.add_argument("--no-suite", action="store_true")
     return arguments
 
 
@@ -113,13 +115,30 @@ def release_command(options: argparse.Namespace) -> Dict[str, Any]:
 def suite_command(options: argparse.Namespace) -> Dict[str, Any]:
     root = require_root(options.repo)
     worktrees = make_worktrees(root, options.core, options.feature, options.results)
-    profile = chosen_profile(root, worktrees["feature"]["path"], options.profile)
     folder = os.path.realpath(options.results)
-    store = core_store_path(root, profile, worktrees["core"]["commit"])
-    result = compare_builds(profile, hidden_values(root, profile), folder, worktrees, store)
+    result = skipped() if options.no_suite else compared(root, options, folder, worktrees)
     with open(os.path.join(folder, "suite.json"), "w", encoding="utf-8") as handle:
         handle.write(json.dumps(result, indent=2) + "\n")
     return result
+
+
+def skipped() -> Dict[str, Any]:
+    return {
+        "result": "skipped",
+        "reason": SKIPPED_REASON,
+        "failures": [],
+        "pre_existing": [],
+        "flaky": [],
+        "core": None,
+        "feature": None,
+    }
+
+
+def compared(root: str, options: argparse.Namespace, folder: str, worktrees: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
+    profile = chosen_profile(root, worktrees["feature"]["path"], options.profile)
+    store = core_store_path(root, profile, worktrees["core"]["commit"])
+    with turn.held("lighthouse suite --repo {} --feature {}".format(root, options.feature)):
+        return compare_builds(profile, hidden_values(root, profile), folder, worktrees, store)
 
 
 def resolved(root: str, branch: str) -> str:
