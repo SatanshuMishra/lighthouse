@@ -457,6 +457,22 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertTrue(os.path.isdir(unreachable))
 
+    def test_reclaim_keeps_a_holder_that_is_not_private(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        stopped_at_cleanup(self, marker)
+        temporary = scratch.temporary_folder(self, "lh-temporary-")
+        shared = os.path.join(temporary, "lighthouse-readiness-{}-x".format(ended_pid()))
+        os.mkdir(shared)
+        os.chmod(shared, 0o755)
+        kept = os.path.join(shared, "kept.txt")
+        with open(kept, "w", encoding="utf-8") as handle:
+            handle.write("must survive\n")
+
+        found, _ = readiness_in(self, work, home, temporary)
+
+        self.assertEqual(found, [])
+        self.assertEqual(scratch.read_text(kept), "must survive\n")
+
     def test_answer_keeps_text_that_only_looks_like_a_number(self):
         work, home, env = setting(self, scratch.sample_profile())
 
