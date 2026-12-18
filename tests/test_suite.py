@@ -301,13 +301,38 @@ def turn_is_free(lock):
     return True
 
 
+def group_is_gone(group):
+    listing = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], capture_output=True, text=True, check=True).stdout
+    rows = [line.split() for line in listing.splitlines() if line.strip()]
+    return not [row for row in rows if row[0] == str(group) and not row[1].startswith("Z")]
+
+
+def killed_if_recorded(path):
+    pid = pid_in(path)
+    if pid is not None:
+        process_tree.send(pid, signal.SIGKILL)
+
+
+DAEMON = """import os
+import sys
+
+if os.fork() == 0:
+    os.setsid()
+    with open(sys.argv[2], "w", encoding="utf-8") as recorded:
+        recorded.write(str(os.getpid()))
+    with open(sys.argv[1], encoding="utf-8") as release:
+        release.read()
+    os._exit(0)
+"""
+
+
 class SuiteTest(unittest.TestCase):
     def test_the_suite_runs_inside_the_shared_test_run_turn(self):
         profile = scratch.sample_profile(suite={"command": TURN_IS_HELD, "junit": None})
         result = suite_of(self, project_with(self, {}, profile))
         self.assertEqual(result["result"], "passed", result)
 
-    def test_a_killed_holder_keeps_the_turn_until_its_suite_ends(self):
+    def test_a_killed_holder_ends_its_suite(self):
         outside = scratch.temporary_folder(self, "lh-turn-")
         started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
         os.mkfifo(release)
@@ -324,14 +349,32 @@ class SuiteTest(unittest.TestCase):
         )
         self.addCleanup(ended_shell, holder)
         suite_pid = condition_within(lambda: pid_in(started), 60, "the FEATURE suite's process id")
-        self.addCleanup(process_tree.send_group, suite_pid, signal.SIGKILL)
+        session = os.getsid(suite_pid)
+        self.addCleanup(process_tree.send_group, session, signal.SIGKILL)
         os.kill(holder.pid, signal.SIGKILL)
         holder.wait(timeout=30)
-        lock = os.path.join(home, ".mitosis", "test-run.lock")
-        self.assertFalse(turn_is_free(lock))
+        condition_within(lambda: group_is_gone(session), 30, "the end of every process in the suite's session")
+        self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
+
+    def test_a_daemon_left_by_setup_does_not_keep_the_turn(self):
+        outside = scratch.temporary_folder(self, "lh-daemon-")
+        release, recorded = os.path.join(outside, "release"), os.path.join(outside, "daemon.pid")
+        os.mkfifo(release)
+        profile = scratch.sample_profile(
+            setup={"command": "python3 daemon.py {} {}".format(shlex.quote(release), shlex.quote(recorded))},
+            suite={"command": "true", "junit": None},
+        )
+        work = project_with(self, {"daemon.py": DAEMON}, profile)
+        home = scratch.make_home(self)
+        self.addCleanup(killed_if_recorded, recorded)
+
+        self.assertEqual(suite_in(self, work, home)["result"], "passed")
+
+        daemon = condition_within(lambda: pid_in(recorded), 30, "the daemon's process id")
+        self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
+        os.kill(daemon, 0)
         with open(release, "w", encoding="utf-8"):
             pass
-        condition_within(lambda: turn_is_free(lock), 30, "the turn's release once the suite ended")
 
     def test_no_suite_writes_a_skipped_result_and_runs_nothing(self):
         counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")

@@ -3,13 +3,14 @@ import fcntl
 import os
 import stat
 import sys
-from typing import Iterator, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 from lighthouse_tool import process_tree
 
 LOCK_FOLDER = ".mitosis"
 LOCK_NAME = "test-run.lock"
 WAITING_NAME = "test-run.waiting"
+WATCHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "watcher.py")
 LOCK_MODE = stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH
 
 
@@ -111,17 +112,25 @@ def recorded_holder(descriptor: int, command: str) -> None:
 
 
 @contextlib.contextmanager
-def held(command: str) -> Iterator[Tuple[int, ...]]:
+def held(command: str) -> Iterator[int]:
     path = lock_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT, LOCK_MODE)
+    watched, holding = os.pipe()
     try:
-        if held_by_an_ancestor(path):
-            yield ()
-            return
-        taken_turn(descriptor, path)
-        recorded_holder(descriptor, command)
-        os.set_inheritable(descriptor, True)
-        yield (descriptor,)
+        if not held_by_an_ancestor(path):
+            taken_turn(descriptor, path)
+            recorded_holder(descriptor, command)
+        yield watched
     finally:
+        os.close(holding)
+        os.close(watched)
         os.close(descriptor)
+
+
+def watched_command(command: List[str], turn_pipe: Optional[int]) -> List[str]:
+    return command if turn_pipe is None else [sys.executable, "-I", WATCHER, str(turn_pipe), *command]
+
+
+def passed_pipe(turn_pipe: Optional[int]) -> Tuple[int, ...]:
+    return () if turn_pipe is None else (turn_pipe,)
