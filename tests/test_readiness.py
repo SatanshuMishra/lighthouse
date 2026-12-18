@@ -179,6 +179,12 @@ def is_gone(pid):
     return False
 
 
+def ended_pid():
+    process = subprocess.Popen([sys.executable, "-c", ""], stdin=subprocess.DEVNULL)
+    process.wait()
+    return process.pid
+
+
 def stopped(pid):
     if pid is not None and not is_gone(pid):
         os.kill(pid, signal.SIGKILL)
@@ -408,6 +414,35 @@ class ReadinessTest(unittest.TestCase):
 
         self.assertEqual(found, [])
         assert_left_nothing(self, work, temporary, marker)
+
+    def test_reclaim_skips_a_holder_name_that_is_a_symlink(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        stopped_at_cleanup(self, marker)
+        temporary = scratch.temporary_folder(self, "lh-temporary-")
+        target = scratch.temporary_folder(self, "lh-target-")
+        kept = os.path.join(target, "kept.txt")
+        with open(kept, "w", encoding="utf-8") as handle:
+            handle.write("must survive\n")
+        planted = os.path.join(temporary, "lighthouse-readiness-{}-planted".format(ended_pid()))
+        os.symlink(target, planted)
+
+        found, _ = readiness_in(self, work, home, temporary)
+
+        self.assertEqual(found, [])
+        self.assertTrue(os.path.islink(planted))
+        self.assertEqual(scratch.read_text(kept), "must survive\n")
+
+    def test_reclaim_keeps_a_holder_whose_owner_cannot_be_signalled(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        stopped_at_cleanup(self, marker)
+        temporary = scratch.temporary_folder(self, "lh-temporary-")
+        foreign = os.path.join(temporary, "lighthouse-readiness-1-foreign")
+        os.mkdir(foreign, 0o700)
+
+        found, _ = readiness_in(self, work, home, temporary)
+
+        self.assertEqual(found, [])
+        self.assertTrue(os.path.isdir(foreign))
 
     def test_answer_keeps_text_that_only_looks_like_a_number(self):
         work, home, env = setting(self, scratch.sample_profile())

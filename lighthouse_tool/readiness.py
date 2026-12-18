@@ -2,11 +2,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from lighthouse_tool import credentials, process_tree, suite, test_bounds, wait
+from lighthouse_tool import credentials, suite, test_bounds, turn, wait
 from lighthouse_tool import profile as profiles
 from lighthouse_tool import repo as repository
 from lighthouse_tool.repo import Parser, Refusal, require_root
@@ -28,6 +29,7 @@ SignedIn = Optional[Tuple[int, str]]
 READINESS_BOUND_SECONDS = 600
 HOLDER_PREFIX = "lighthouse-readiness-"
 HOLDER_NAME = re.compile(re.escape(HOLDER_PREFIX) + r"([0-9]+)-[^-]+")
+HOLDER_MODE = stat.S_IRWXU
 HEAD_FOLDER = "head"
 WORKTREE_LINE = "worktree "
 
@@ -183,9 +185,19 @@ def owner_of(holder: str) -> Optional[int]:
     return int(named.group(1)) if named else None
 
 
+def is_own_private_folder(path: str) -> bool:
+    try:
+        found = os.lstat(path)
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(found.st_mode) and found.st_uid == os.getuid() and stat.S_IMODE(found.st_mode) == HOLDER_MODE
+    )
+
+
 def is_stale(holder: str) -> bool:
     owner = owner_of(holder)
-    return owner is not None and not process_tree.runs_as_ours(owner)
+    return owner is not None and not turn.running(owner) and is_own_private_folder(holder)
 
 
 def registered_holders(root: str) -> List[str]:
@@ -204,10 +216,13 @@ def temporary_holders() -> List[str]:
 
 
 def reclaim_stale_holders(root: str) -> None:
-    candidates = [*registered_holders(root), *temporary_holders()]
-    stale = {os.path.realpath(holder) for holder in candidates if is_stale(holder)}
-    for holder in stale:
-        shutil.rmtree(holder, ignore_errors=True)
+    for holder in dict.fromkeys(registered_holders(root)):
+        if is_stale(holder):
+            repository.git(root, ["worktree", "remove", "--force", os.path.join(holder, HEAD_FOLDER)])
+            shutil.rmtree(holder, ignore_errors=True)
+    for holder in dict.fromkeys(temporary_holders()):
+        if is_stale(holder):
+            shutil.rmtree(holder, ignore_errors=True)
     repository.git(root, ["worktree", "prune"])
 
 
