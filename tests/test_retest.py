@@ -228,6 +228,16 @@ class RetestTest(unittest.TestCase):
             {"full": False, "changed": ["a/x.txt"], "retest": ["open a"], "carried": ["open b"]},
         )
 
+    def test_rewound_core_retests_in_full(self):
+        work = project(self)
+        commit_on(work, "main", {"a/x.txt": "core changed a\n"}, "move core on surface A")
+        paths = [path_entry("open a", "A", "passed"), path_entry("open b", "B", "passed")]
+        commits = tips_of(work)
+        scratch.run_git(work, "reset", "-q", "--hard", "HEAD~1")
+        scratch.run_git(work, "push", "-q", "--force", "origin", "main")
+        plan = planned_in_process(work, paths, commits)
+        self.assertEqual(plan, {"full": True, "changed": [], "retest": ["open a", "open b"], "carried": []})
+
     def test_refuses_without_findings(self):
         work = project(self)
         previous = previous_folder(self, work, [path_entry("open b", "B", "passed")], with_findings=False)

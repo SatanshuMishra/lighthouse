@@ -84,10 +84,15 @@ def profile_surfaces(root: str, path: str) -> List[Dict[str, Any]]:
     return [surface for surface in surfaces if isinstance(surface, dict) and isinstance(surface.get("name"), str)]
 
 
+def is_ancestor(root: str, commit: str, tip: str) -> bool:
+    code, _, _ = repository.git(root, ["merge-base", "--is-ancestor", commit, tip])
+    return code == 0
+
+
 def needs_full_retest(root: str, findings: Dict[str, Any], commits: Dict[str, str], tips: Dict[str, str]) -> bool:
-    ancestry, _, _ = repository.git(root, ["merge-base", "--is-ancestor", commits["feature"], tips["feature"]])
+    rewritten = not all(is_ancestor(root, commits[build], tips[build]) for build in suite.BUILDS)
     proved_nothing = BLOCKED in (findings["suite"]["result"], findings["build"]["result"]) or not findings["paths"]
-    return ancestry != 0 or proved_nothing
+    return rewritten or proved_nothing
 
 
 def changed_since(root: str, commits: Dict[str, str], tips: Dict[str, str]) -> List[str]:
