@@ -3,7 +3,7 @@ import fcntl
 import os
 import stat
 import sys
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Tuple
 
 from lighthouse_tool import process_tree
 
@@ -111,16 +111,17 @@ def recorded_holder(descriptor: int, command: str) -> None:
 
 
 @contextlib.contextmanager
-def held(command: str) -> Iterator[None]:
+def held(command: str) -> Iterator[Tuple[int, ...]]:
     path = lock_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT, LOCK_MODE)
     try:
         if held_by_an_ancestor(path):
-            yield
+            yield ()
             return
         taken_turn(descriptor, path)
         recorded_holder(descriptor, command)
-        yield
+        os.set_inheritable(descriptor, True)
+        yield (descriptor,)
     finally:
         os.close(descriptor)

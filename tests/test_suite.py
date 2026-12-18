@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shlex
@@ -289,11 +290,48 @@ TURN_IS_HELD = (
 )
 
 
+def turn_is_free(lock):
+    descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
 class SuiteTest(unittest.TestCase):
     def test_the_suite_runs_inside_the_shared_test_run_turn(self):
         profile = scratch.sample_profile(suite={"command": TURN_IS_HELD, "junit": None})
         result = suite_of(self, project_with(self, {}, profile))
         self.assertEqual(result["result"], "passed", result)
+
+    def test_a_killed_holder_keeps_the_turn_until_its_suite_ends(self):
+        outside = scratch.temporary_folder(self, "lh-turn-")
+        started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
+        os.mkfifo(release)
+        command = "echo $$ > {}; cat {} > /dev/null".format(shlex.quote(started), shlex.quote(release))
+        work = project_with(self, {}, scratch.sample_profile(suite={"command": command, "junit": None}))
+        home = scratch.make_home(self)
+        arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results_folder(self)]
+        holder = subprocess.Popen(
+            [sys.executable, scratch.LIGHTHOUSE, *arguments],
+            env=scratch.environment(home),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(ended_shell, holder)
+        suite_pid = condition_within(lambda: pid_in(started), 60, "the FEATURE suite's process id")
+        self.addCleanup(process_tree.send_group, suite_pid, signal.SIGKILL)
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=30)
+        lock = os.path.join(home, ".mitosis", "test-run.lock")
+        self.assertFalse(turn_is_free(lock))
+        with open(release, "w", encoding="utf-8"):
+            pass
+        condition_within(lambda: turn_is_free(lock), 30, "the turn's release once the suite ended")
 
     def test_no_suite_writes_a_skipped_result_and_runs_nothing(self):
         counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
