@@ -36,6 +36,7 @@ EFFORT_VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL"
 UNATTENDED_VARIABLE = "HARNESS_UNATTENDED"
 UNATTENDED = "1"
 SWITCHES = ("final", "no_pr", "no_suite")
+HELP_FLAGS = ("--help", "-h")
 ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
 
@@ -152,6 +153,8 @@ def restored(previous: Dict[int, Any]) -> None:
 
 
 def run(argv: List[str]) -> Outcome:
+    if any(argument in HELP_FLAGS for argument in argv[1:]):
+        return 0, parser().format_help().rstrip("\n"), None
     located = located_run(argv[1:])
     recording = run_record.begun(located.root, located.options)
     previous = caught_signals()

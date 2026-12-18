@@ -144,7 +144,23 @@ def platform_keep_awake():
     return launch_tool.NO_KEEP_AWAKE
 
 
+LAUNCH_FLAGS = (
+    "--repo", "--core", "--feature", "--results", "--previous", "--spec", "--record", "--parent",
+    "--final", "--no-pr", "--no-suite",
+)
+
+
 class LaunchTest(unittest.TestCase):
+    def test_help_names_every_flag_and_starts_nothing(self):
+        home = scratch.make_home(self)
+
+        code, stdout, stderr = scratch.run_lighthouse(["launch", "--help"], scratch.environment(home))
+
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertTrue(stdout.startswith("usage: lighthouse launch "), stdout)
+        self.assertEqual([flag for flag in LAUNCH_FLAGS if flag not in stdout.split()], [])
+        self.assertEqual(os.listdir(home), [])
+
     def test_no_suite_is_forwarded_to_the_child(self):
         options = launch_tool.parser().parse_args(
             ["--repo", "/r", "--core", "main", "--feature", "feat/x", "--results", "/out", "--no-suite", "--no-pr"]
