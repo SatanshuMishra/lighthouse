@@ -1,3 +1,4 @@
+import glob
 import json
 import os
 import re
@@ -400,7 +401,10 @@ class InterruptedLaunchTest(unittest.TestCase):
         line = last_line(ran["stdout"])
         self.assertEqual((line["verdict"], line["reason"]), ("blocked", reason))
         self.assertEqual(referee_form_errors(H13, "blocked", line), ())
-        self.assertEqual(read_json(os.path.join(started.results, "launch.json")), line)
+        moved = glob.glob(glob.escape(os.path.realpath(started.results)) + ".*")
+        self.assertEqual(len(moved), 1, moved)
+        self.assertFalse(os.path.lexists(started.results))
+        self.assertEqual(read_json(os.path.join(moved[0], "launch.json")), line)
         ends = [event for event in store_lines(started.store, "event") if event["event"] == "run.end"]
         self.assertEqual(len(ends), 1)
         self.assertEqual((ends[0]["interrupted"], ends[0]["child_exit"]), (name, None))
