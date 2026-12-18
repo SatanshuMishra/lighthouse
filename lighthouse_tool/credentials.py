@@ -324,7 +324,26 @@ def with_credentials(arguments: List[str]) -> Outcome:
     if (options.sign_in is None) == (not given) or (options.sign_in is None and options.port):
         raise Refusal(WITH_CREDENTIALS_USAGE)
     root, profile = located(options.repo, options.profile)
-    command = given if options.sign_in is None else sign_in_command(profile, options.sign_in, port_map(options.port))
+    if options.sign_in is None:
+        return credentialed(root, profile, given, options.cwd or root)
+    return signed_in_outcome(root, profile, options.sign_in, options.cwd or root, port_map(options.port))
+
+
+def signed_in(root: str, profile: Dict[str, Any], index: int, cwd: str, ports: Dict[int, int]) -> Tuple[int, str]:
+    code, stdout, stderr = signed_in_outcome(root, profile, index, cwd, ports)
+    return code, last_line("\n".join(text for text in (stdout, stderr) if text))
+
+
+def signed_in_outcome(root: str, profile: Dict[str, Any], index: int, cwd: str, ports: Dict[int, int]) -> Outcome:
+    return credentialed(root, profile, sign_in_command(profile, index, ports), cwd)
+
+
+def last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
+def credentialed(root: str, profile: Dict[str, Any], command: List[str], cwd: str) -> Outcome:
     path = credentials_path(root, profile) or ""
     refusing = [problem for problem in file_problems(root, profile) if problem["kind"] in REFUSING_KINDS]
     if refusing:
@@ -339,7 +358,7 @@ def with_credentials(arguments: List[str]) -> Outcome:
     try:
         completed = subprocess.run(
             command,
-            cwd=options.cwd or root,
+            cwd=cwd,
             env={
                 **noninteractive.environment(os.environ),
                 **filled,

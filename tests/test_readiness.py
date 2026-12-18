@@ -1,8 +1,11 @@
 import json
 import os
+import socket
 import stat
 import unittest
+from unittest import mock
 
+from lighthouse_tool import readiness as readiness_module
 from tests import scratch
 
 PLANTED = "planted-user-value"
@@ -28,6 +31,85 @@ def setting(test, profile=None):
 
 def state_folder(home, work):
     return os.path.join(home, ".lighthouse", os.path.basename(work))
+
+
+SIGNED_IN_USER = "rightful-user-value"
+WRONG_USER = "wrong-user-value"
+
+SERVE = """import http.server
+import sys
+import urllib.parse
+
+port, marker = int(sys.argv[1]), sys.argv[2]
+
+
+class Answer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        users = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("user")
+        allowed = users is None or users == [{user!r}]
+        self.send_response(200 if allowed else 403)
+        self.end_headers()
+
+    def log_message(self, *arguments):
+        pass
+
+
+server = http.server.HTTPServer(("127.0.0.1", port), Answer)
+with open(marker, "w", encoding="utf-8") as started:
+    started.write("started")
+server.serve_forever()
+""".format(user=SIGNED_IN_USER)
+
+SIGN_IN = """import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+user = os.environ.get("APP_USER", "")
+url = "http://127.0.0.1:{}/?user={}".format(sys.argv[1], urllib.parse.quote(user))
+try:
+    urllib.request.urlopen(url, timeout=5)
+except urllib.error.URLError:
+    print("could not sign in as {}".format(user))
+    sys.exit(1)
+print("signed in as {}".format(user))
+"""
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def signing_in_setting(test, user):
+    port = free_port()
+    marker = os.path.join(scratch.make_home(test), "started")
+    surface = {
+        **scratch.sample_profile()["surfaces"][0],
+        "name": "web",
+        "sign_in": {"method": "command", "command": "python3 sign_in.py {}".format(port)},
+        "credentials": ["APP_USER"],
+    }
+    profile = bounded_profile(
+        start={"command": "python3 serve.py {} {}".format(port, marker), "ready": "http://127.0.0.1:{}/".format(port)},
+        surfaces=[surface],
+    )
+    work, home, _ = setting(test, profile)
+    scratch.commit_files(work, {"serve.py": SERVE, "sign_in.py": SIGN_IN}, "add the product and its sign-in")
+    folder = state_folder(home, work)
+    os.makedirs(folder, mode=0o700)
+    path = os.path.join(folder, "credentials.env")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("APP_USER={}\n".format(user))
+    os.chmod(path, 0o600)
+    return work, home, marker
+
+
+def open_items_at_home(work, home):
+    with mock.patch.dict(os.environ, {"HOME": home}):
+        return readiness_module.open_items(work, None)
 
 
 def readiness(test, work, env):
@@ -125,6 +207,22 @@ class ReadinessTest(unittest.TestCase):
         self.assertTrue(after["ready"])
         self.assertEqual(after["open"], [])
 
+
+    def test_a_sign_in_that_fails_against_the_started_product_is_open(self):
+        work, home, _ = signing_in_setting(self, WRONG_USER)
+
+        found = open_items_at_home(work, home)
+
+        self.assertEqual([(entry["kind"], entry["name"]) for entry in found], [("sign-in", "web")])
+        self.assertNotIn(WRONG_USER, json.dumps(found))
+
+    def test_a_sign_in_that_succeeds_against_the_started_product_leaves_nothing_open(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+
+        found = open_items_at_home(work, home)
+
+        self.assertEqual(found, [])
+        self.assertTrue(os.path.exists(marker))
 
     def test_answer_keeps_text_that_only_looks_like_a_number(self):
         work, home, env = setting(self, scratch.sample_profile())
