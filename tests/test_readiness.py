@@ -193,6 +193,15 @@ def holder_folders(temporary):
     return [name for name in os.listdir(temporary) if name.startswith("lighthouse-readiness-")]
 
 
+def assert_left_nothing(test, work, temporary, *markers):
+    test.assertEqual(worktree_paths(work), [os.path.realpath(work)])
+    test.assertEqual(holder_folders(temporary), [])
+    for marker in markers:
+        pid = pid_in(marker)
+        test.assertIsNotNone(pid, "{} holds no process id".format(marker))
+        test.assertTrue(within(lambda: is_gone(pid), GONE_SECONDS), "process {} is still running".format(pid))
+
+
 def stopped_at_cleanup(test, *markers):
     for marker in markers:
         test.addCleanup(lambda path=marker: stopped(pid_in(path)))
@@ -306,31 +315,59 @@ class ReadinessTest(unittest.TestCase):
 
 
     def test_a_sign_in_that_fails_against_the_started_product_is_open(self):
-        work, home, _ = signing_in_setting(self, WRONG_USER)
+        work, home, marker = signing_in_setting(self, WRONG_USER)
+        stopped_at_cleanup(self, marker)
 
-        found = open_items_at_home(work, home)
+        found, temporary = readiness_in(self, work, home)
 
         self.assertEqual([(entry["kind"], entry["name"]) for entry in found], [("sign-in", "web")])
         self.assertNotIn(WRONG_USER, json.dumps(found))
+        assert_left_nothing(self, work, temporary, marker)
 
     def test_a_sign_in_that_succeeds_against_the_started_product_leaves_nothing_open(self):
         work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        stopped_at_cleanup(self, marker)
 
-        found = open_items_at_home(work, home)
+        found, temporary = readiness_in(self, work, home)
 
         self.assertEqual(found, [])
-        self.assertTrue(os.path.exists(marker))
+        assert_left_nothing(self, work, temporary, marker)
+
+    def test_a_failed_setup_is_open_and_leaves_nothing_behind(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER, setup={"command": "echo setup broke; exit 7"})
+
+        found, temporary = readiness_in(self, work, home)
+
+        failed = "setup exited 7 in a worktree of HEAD: setup broke"
+        question = "Sign-in was not tried because {}; fix that so readiness can sign in.".format(failed)
+        self.assertEqual(found, [{"kind": "sign-in", "name": "web", "question": question, "file": None}])
+        self.assertFalse(os.path.exists(marker))
+        assert_left_nothing(self, work, temporary)
+
+    def test_sign_in_removes_its_worktree_and_stops_the_product(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        temporary = scratch.temporary_folder(self, "lh-temporary-")
+        stopped_at_cleanup(self, marker)
+
+        code, stdout, stderr = scratch.run_lighthouse(
+            ["readiness", "--repo", work], {**scratch.environment(home), "TMPDIR": temporary}
+        )
+
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(json.loads(stdout), {"ready": True, "open": []})
+        assert_left_nothing(self, work, temporary, marker)
 
     def test_a_never_ready_product_is_an_open_item_within_the_bound(self):
         work, home, marker = signing_in_setting(self, SIGNED_IN_USER, product_of(self, start="block.py"))
         stopped_at_cleanup(self, marker)
 
         with mock.patch.object(readiness_module, "READINESS_BOUND_SECONDS", BOUND_SECONDS):
-            found, _ = readiness_in(self, work, home)
+            found, temporary = readiness_in(self, work, home)
 
         unready = "the product started from HEAD did not answer its ready check within {} seconds".format(BOUND_SECONDS)
         question = "Sign-in was not tried because {}; fix that so readiness can sign in.".format(unready)
         self.assertEqual(found, [{"kind": "sign-in", "name": "web", "question": question, "file": None}])
+        assert_left_nothing(self, work, temporary, marker)
 
     def test_a_sign_in_that_never_ends_is_an_open_item_within_the_bound(self):
         product = product_of(self, sign_in="block.py")
@@ -338,13 +375,13 @@ class ReadinessTest(unittest.TestCase):
         stopped_at_cleanup(self, marker, product.signing)
 
         with mock.patch.object(readiness_module, "READINESS_BOUND_SECONDS", BOUND_SECONDS):
-            found, _ = readiness_in(self, work, home)
+            found, temporary = readiness_in(self, work, home)
 
         question = "Signing in to web did not finish within {} seconds; {}.".format(
             BOUND_SECONDS, readiness_module.SIGN_IN_FIX
         )
         self.assertEqual(found, [{"kind": "sign-in", "name": "web", "question": question, "file": None}])
-        self.assertTrue(within(lambda: is_gone(pid_in(product.signing)), GONE_SECONDS))
+        assert_left_nothing(self, work, temporary, marker, product.signing)
 
     def test_a_later_readiness_reclaims_what_a_killed_one_left(self):
         work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
@@ -370,8 +407,7 @@ class ReadinessTest(unittest.TestCase):
         found, _ = readiness_in(self, work, home, temporary)
 
         self.assertEqual(found, [])
-        self.assertEqual(worktree_paths(work), [os.path.realpath(work)])
-        self.assertEqual(holder_folders(temporary), [])
+        assert_left_nothing(self, work, temporary, marker)
 
     def test_answer_keeps_text_that_only_looks_like_a_number(self):
         work, home, env = setting(self, scratch.sample_profile())
