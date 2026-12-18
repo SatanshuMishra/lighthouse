@@ -117,7 +117,7 @@ With `--no-pr` the child opens no pull request and skips this step. Otherwise, o
 | `credentials check` | `--repo`, `--profile` |
 | `with-credentials` | `--repo`, `--profile`, `--cwd <dir>`, then `--sign-in <n>` to run the sign_in command of the surface at position n (from 0), with `--port <profile port>=<build port>` for each port the build runs on in its place, or `-- <command>` |
 | `worktrees` | `--repo`, `--core`, `--feature`, `--results` |
-| `suite` | `--repo`, `--core`, `--feature`, `--results`, `--profile`, `--no-suite` to check out both worktrees and record the suite as skipped without running it |
+| `suite` | `--repo`, `--core`, `--feature`, `--results`, `--profile`, `--no-suite` to check out both worktrees, run setup and build in the FEATURE worktree, and record the suite as skipped without running it |
 | `retest` | `--previous <dir>`, `--results <dir>`, `--repo`, `--core`, `--feature`, `--profile` |
 | `release` | `--repo`, `--results` |
 | `execute` | `--results <dir>`, `--record <path>`, `--spec <path>`, `--profile <file>` |

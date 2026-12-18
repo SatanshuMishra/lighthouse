@@ -116,7 +116,8 @@ def suite_command(options: argparse.Namespace) -> Dict[str, Any]:
     root = require_root(options.repo)
     worktrees = make_worktrees(root, options.core, options.feature, options.results)
     folder = os.path.realpath(options.results)
-    result = skipped() if options.no_suite else compared(root, options, folder, worktrees)
+    suite_step = prepared_only if options.no_suite else compared
+    result = suite_step(root, options, folder, worktrees)
     with open(os.path.join(folder, "suite.json"), "w", encoding="utf-8") as handle:
         handle.write(json.dumps(result, indent=2) + "\n")
     return result
@@ -132,6 +133,26 @@ def skipped() -> Dict[str, Any]:
         "core": None,
         "feature": None,
     }
+
+
+def prepared_only(
+    root: str, options: argparse.Namespace, folder: str, worktrees: Dict[str, Dict[str, str]]
+) -> Dict[str, Any]:
+    profile = chosen_profile(root, worktrees["feature"]["path"], options.profile)
+    log_path = build_log(folder, "feature")
+    open(log_path, "w", encoding="utf-8").close()
+    problem = prepare(profile, hidden_values(root, profile), worktrees["feature"]["path"], "feature", log_path)
+    if problem is not None:
+        return suite_result("blocked", feature_not_built(problem), NOTHING_FOUND, None, None)
+    return skipped()
+
+
+def build_log(folder: str, build: str) -> str:
+    return os.path.join(folder, "suite-{}.log".format(build))
+
+
+def feature_not_built(problem: Optional[str]) -> str:
+    return "FEATURE did not build: {}".format(problem)
 
 
 def compared(root: str, options: argparse.Namespace, folder: str, worktrees: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
@@ -743,7 +764,7 @@ def compare_builds(
     worktrees: Dict[str, Dict[str, str]],
     store: Optional[str] = None,
 ) -> Dict[str, Any]:
-    logs = {build: os.path.join(folder, "suite-{}.log".format(build)) for build in BUILDS}
+    logs = {build: build_log(folder, build) for build in BUILDS}
     for log_path in logs.values():
         open(log_path, "w", encoding="utf-8").close()
     feature_path = worktrees["feature"]["path"]
@@ -751,7 +772,7 @@ def compare_builds(
     core = core_built.summary
     first = feature_built.first
     if first is None:
-        return suite_result("blocked", "FEATURE did not build: {}".format(feature_built.problem), NOTHING_FOUND, core, None)
+        return suite_result("blocked", feature_not_built(feature_built.problem), NOTHING_FOUND, core, None)
     feature = {
         **build_summary(first, logs["feature"], feature_built.prepare_minutes, feature_built.suite_minutes),
         "rerun_minutes": None,

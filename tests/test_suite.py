@@ -319,6 +319,40 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual((runs_of(counter, "core"), runs_of(counter, "feature")), (0, 0))
         self.assertTrue(os.path.isfile(os.path.join(results, "commits.json")))
 
+    def test_no_suite_prepares_the_feature_worktree(self):
+        counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
+        profile = scratch.sample_profile(
+            setup={"command": "touch prepared.flag"},
+            build={"command": "test -f prepared.flag && touch built.flag"},
+            suite={"command": counting_suite(counter), "junit": None},
+        )
+        results = results_folder(self)
+        code, stdout, stderr = lighthouse(self, "suite", project_with(self, {}, profile), results, "--no-suite")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(json.loads(stdout)["result"], "skipped")
+        self.assertTrue(os.path.isfile(os.path.join(results, "feature", "built.flag")))
+        self.assertFalse(os.path.exists(os.path.join(results, "core", "prepared.flag")))
+        self.assertEqual((runs_of(counter, "core"), runs_of(counter, "feature")), (0, 0))
+
+    def test_no_suite_records_a_failed_prepare_as_feature_not_built(self):
+        profile = scratch.sample_profile(setup={"command": "exit 3"}, suite={"command": "true", "junit": None})
+        results = results_folder(self)
+        code, stdout, stderr = lighthouse(self, "suite", project_with(self, {}, profile), results, "--no-suite")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(
+            json.loads(read(results, "suite.json")),
+            {
+                "result": "blocked",
+                "reason": "FEATURE did not build: setup exited 3",
+                "failures": [],
+                "pre_existing": [],
+                "flaky": [],
+                "core": None,
+                "feature": None,
+            },
+        )
+        self.assertEqual(json.loads(stdout), json.loads(read(results, "suite.json")))
+
     def test_counts_a_new_failure(self):
         work = junit_project(
             self,
