@@ -444,6 +444,19 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(found, [])
         self.assertTrue(os.path.isdir(foreign))
 
+    def test_reclaim_survives_an_owner_pid_out_of_range(self):
+        work, home, marker = signing_in_setting(self, SIGNED_IN_USER)
+        stopped_at_cleanup(self, marker)
+        temporary = scratch.temporary_folder(self, "lh-temporary-")
+        unreachable = os.path.join(temporary, "lighthouse-readiness-99999999999-x")
+        os.mkdir(unreachable)
+        os.chmod(unreachable, 0o700)
+
+        found, _ = readiness_in(self, work, home, temporary)
+
+        self.assertEqual(found, [])
+        self.assertTrue(os.path.isdir(unreachable))
+
     def test_answer_keeps_text_that_only_looks_like_a_number(self):
         work, home, env = setting(self, scratch.sample_profile())
 

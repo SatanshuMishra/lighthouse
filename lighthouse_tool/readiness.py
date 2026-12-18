@@ -196,8 +196,10 @@ def is_own_private_folder(path: str) -> bool:
 
 
 def is_stale(holder: str) -> bool:
+    if not is_own_private_folder(holder):
+        return False
     owner = owner_of(holder)
-    return owner is not None and not turn.running(owner) and is_own_private_folder(holder)
+    return owner is not None and not turn.running(owner)
 
 
 def registered_holders(root: str) -> List[str]:
