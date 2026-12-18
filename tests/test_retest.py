@@ -2,6 +2,7 @@ import json
 import os
 import unittest
 
+from lighthouse_tool import retest as retest_tool
 from tests import scratch
 
 
@@ -149,6 +150,11 @@ def planned(test, work, previous, profile):
     return json.loads(stdout), results
 
 
+def planned_in_process(work, paths, commits):
+    surfaces = [surface("A", ["a"]), surface("B", ["b"])]
+    return retest_tool.planned(work, findings(paths), commits, tips_of(work), surfaces)
+
+
 def record_of(results):
     with open(os.path.join(results, "retest.json"), encoding="utf-8") as handle:
         return json.load(handle)
@@ -167,16 +173,15 @@ class RetestTest(unittest.TestCase):
         self.assertEqual(plan["changed"], ["c/z.txt"])
         self.assertEqual(record_of(results), {**plan, "previous": previous, "carried_paths": []})
 
-    def test_touched_surface_is_listed(self):
+    def test_passed_path_on_a_touched_surface_retests_by_name(self):
         work = project(self)
         paths = [path_entry("open a", "A", "passed"), path_entry("open b", "B", "passed")]
-        previous = previous_folder(self, work, paths)
+        commits = tips_of(work)
         commit_on(work, "feat/x", {"a/x.txt": "a changed\n"}, "change surface A")
-        plan, _ = planned(self, work, previous, profile_file(self))
+        plan = planned_in_process(work, paths, commits)
         self.assertFalse(plan["full"])
-        self.assertEqual(plan["surfaces"], ["A"])
         self.assertEqual(plan["changed"], ["a/x.txt"])
-        self.assertNotIn("open a", plan["retest"])
+        self.assertIn("open a", plan["retest"])
         self.assertNotIn("open a", plan["carried"])
 
     def test_untouched_passed_path_carries(self):
@@ -212,15 +217,16 @@ class RetestTest(unittest.TestCase):
         self.assertEqual(plan["retest"], ["open a", "open b"])
         self.assertEqual(plan["carried"], [])
 
-    def test_moved_core_retests_everything(self):
+    def test_moved_core_retests_only_paths_its_changes_touch(self):
         work = project(self)
-        paths = [path_entry("open a", "A", "failed"), path_entry("open b", "B", "passed")]
-        previous = previous_folder(self, work, paths)
-        commit_on(work, "main", {"core.txt": "core moved\n"}, "move core")
-        plan, _ = planned(self, work, previous, profile_file(self))
-        self.assertTrue(plan["full"])
-        self.assertEqual(plan["retest"], ["open a", "open b"])
-        self.assertEqual(plan["carried"], [])
+        paths = [path_entry("open a", "A", "passed"), path_entry("open b", "B", "passed")]
+        commits = tips_of(work)
+        commit_on(work, "main", {"a/x.txt": "core changed a\n"}, "move core on surface A")
+        plan = planned_in_process(work, paths, commits)
+        self.assertEqual(
+            plan,
+            {"full": False, "changed": ["a/x.txt"], "retest": ["open a"], "carried": ["open b"]},
+        )
 
     def test_refuses_without_findings(self):
         work = project(self)
@@ -269,7 +275,7 @@ class RetestTest(unittest.TestCase):
         previous = previous_folder(self, work, [path_entry("open a", "A", "passed")])
         commit_on(work, "feat/x", {"a/x.txt": "a changed\n"}, "change surface A")
         plan, _ = planned(self, work, previous, profile_file(self, surface_a_paths=("./a/",)))
-        self.assertEqual(plan["surfaces"], ["A"])
+        self.assertEqual(plan["retest"], ["open a"])
 
 
     def test_file_moved_out_of_surface_touches_it(self):
@@ -280,7 +286,7 @@ class RetestTest(unittest.TestCase):
         plan, _ = planned(self, work, previous, profile_file(self))
         self.assertFalse(plan["full"])
         self.assertEqual(plan["changed"], ["a/x.txt", "c/x.txt"])
-        self.assertEqual(plan["surfaces"], ["A"])
+        self.assertEqual(plan["retest"], ["open a"])
         self.assertEqual(plan["carried"], ["open b"])
 
     def test_ignored_submodule_change_touches_its_surface(self):
@@ -294,7 +300,7 @@ class RetestTest(unittest.TestCase):
         plan, _ = planned(self, work, previous, profile_file(self))
         self.assertFalse(plan["full"])
         self.assertEqual(plan["changed"], ["a/mod"])
-        self.assertEqual(plan["surfaces"], ["A"])
+        self.assertEqual(plan["retest"], ["open a"])
         self.assertEqual(plan["carried"], ["open b"])
 
     def test_refuses_a_carried_path_whose_evidence_is_missing(self):

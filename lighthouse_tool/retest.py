@@ -3,7 +3,7 @@ import json
 import os
 import posixpath
 import shutil
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from lighthouse_tool import repo as repository
 from lighthouse_tool import suite, verdict
@@ -85,10 +85,14 @@ def profile_surfaces(root: str, path: str) -> List[Dict[str, Any]]:
 
 
 def needs_full_retest(root: str, findings: Dict[str, Any], commits: Dict[str, str], tips: Dict[str, str]) -> bool:
-    core_moved = commits["core"] != tips["core"]
     ancestry, _, _ = repository.git(root, ["merge-base", "--is-ancestor", commits["feature"], tips["feature"]])
     proved_nothing = BLOCKED in (findings["suite"]["result"], findings["build"]["result"]) or not findings["paths"]
-    return core_moved or ancestry != 0 or proved_nothing
+    return ancestry != 0 or proved_nothing
+
+
+def changed_since(root: str, commits: Dict[str, str], tips: Dict[str, str]) -> List[str]:
+    builds = ["feature"] + (["core"] if commits["core"] != tips["core"] else [])
+    return sorted({name for build in builds for name in changed_files(root, commits[build], tips[build])})
 
 
 def planned(
@@ -100,16 +104,19 @@ def planned(
 ) -> Dict[str, Any]:
     paths = findings["paths"]
     if needs_full_retest(root, findings, commits, tips):
-        return {"full": True, "changed": [], "retest": [path["name"] for path in paths], "surfaces": [], "carried": []}
-    changed = changed_files(root, commits["feature"], tips["feature"])
-    touched = [surface["name"] for surface in surfaces if is_touched(surface, changed)]
+        return {"full": True, "changed": [], "retest": [path["name"] for path in paths], "carried": []}
+    changed = changed_since(root, commits, tips)
+    touched = {surface["name"] for surface in surfaces if is_touched(surface, changed)}
     return {
         "full": False,
         "changed": changed,
-        "retest": [path["name"] for path in paths if path["status"] in RETESTED_STATUSES],
-        "surfaces": touched,
-        "carried": [path["name"] for path in paths if path["status"] == PASSED and path["surface"] not in touched],
+        "retest": [path["name"] for path in paths if path["status"] in RETESTED_STATUSES or touches(path, touched)],
+        "carried": [path["name"] for path in paths if path["status"] == PASSED and not touches(path, touched)],
     }
+
+
+def touches(path: Dict[str, Any], touched: Set[str]) -> bool:
+    return path["status"] == PASSED and path["surface"] in touched
 
 
 def is_touched(surface: Dict[str, Any], changed: List[str]) -> bool:
