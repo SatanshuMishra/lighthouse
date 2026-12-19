@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import unittest
+from typing import NamedTuple
 from unittest import mock
 
 from lighthouse_tool import process_tree, suite
@@ -308,16 +309,76 @@ def in_session(pid, session):
         return False
 
 
-def session_is_gone(session):
+def members_of(session):
     listing = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, check=True).stdout
     rows = [line.split() for line in listing.splitlines() if line.strip()]
-    return not [row for row in rows if not row[1].startswith("Z") and in_session(int(row[0]), session)]
+    return [int(row[0]) for row in rows if not row[1].startswith("Z") and in_session(int(row[0]), session)]
 
 
-def killed_if_recorded(path):
-    pid = pid_in(path)
-    if pid is not None:
+def session_is_gone(session):
+    return not members_of(session)
+
+
+def ended_members(session):
+    for pid in members_of(session):
         process_tree.send(pid, signal.SIGKILL)
+
+
+def signal_files(test):
+    outside = scratch.temporary_folder(test, "lh-turn-")
+    started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
+    os.mkfifo(release)
+    return started, release
+
+
+def python_step(code, *arguments):
+    return " ".join(["python3", "-c", shlex.quote(code), *(shlex.quote(argument) for argument in arguments)])
+
+
+class HeldSuite(NamedTuple):
+    holder: "subprocess.Popen[bytes]"
+    member: int
+    session: int
+    lock: str
+
+
+LEAVER = """import os, sys
+os.setpgid(0, 0)
+open(sys.argv[1], "w").write(str(os.getpid()))
+open(sys.argv[2]).read()
+"""
+
+FORKER = """import fcntl, os, sys
+os.setpgid(0, 0)
+turn = os.open(sys.argv[3], os.O_RDWR)
+open(sys.argv[1], "w").write(str(os.getpid()))
+while True:
+    try:
+        fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        pass
+fcntl.flock(turn, fcntl.LOCK_UN)
+for number in range(300):
+    if os.fork() == 0:
+        open(sys.argv[2]).read()
+        os._exit(0)
+open(sys.argv[2]).read()
+"""
+
+ORPHANER = """import os, sys
+reader, writer = os.pipe()
+if os.fork() == 0:
+    if os.fork() == 0:
+        os.setpgid(0, 0)
+        os.write(writer, str(os.getpid()).encode())
+        open(sys.argv[2]).read()
+    os._exit(0)
+os.wait()
+orphan = os.read(reader, 32).decode()
+open(sys.argv[1], "w").write(orphan)
+open(sys.argv[2]).read()
+"""
 
 
 DAEMON = """import os
@@ -339,13 +400,9 @@ class SuiteTest(unittest.TestCase):
         result = suite_of(self, project_with(self, {}, profile))
         self.assertEqual(result["result"], "passed", result)
 
-    def test_a_killed_holder_ends_its_suite(self):
-        outside = scratch.temporary_folder(self, "lh-turn-")
-        started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
-        os.mkfifo(release)
-        command = "echo $$ > {}; cat {} > /dev/null".format(shlex.quote(started), shlex.quote(release))
+    def held_suite(self, command, started, home=None):
         work = project_with(self, {}, scratch.sample_profile(suite={"command": command, "junit": None}))
-        home = scratch.make_home(self)
+        home = home or scratch.make_home(self)
         arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results_folder(self)]
         holder = subprocess.Popen(
             [sys.executable, scratch.LIGHTHOUSE, *arguments],
@@ -355,39 +412,40 @@ class SuiteTest(unittest.TestCase):
             stderr=subprocess.DEVNULL,
         )
         self.addCleanup(ended_shell, holder)
-        suite_pid = condition_within(lambda: pid_in(started), 60, "the FEATURE suite's process id")
-        session = os.getsid(suite_pid)
-        self.addCleanup(process_tree.send_group, session, signal.SIGKILL)
-        os.kill(holder.pid, signal.SIGKILL)
-        holder.wait(timeout=30)
-        condition_within(lambda: session_is_gone(session), 30, "the end of every process in the suite's session")
-        self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
+        member = condition_within(lambda: pid_in(started), 60, "a process id from the FEATURE suite")
+        session = os.getsid(member)
+        self.addCleanup(ended_members, session)
+        return HeldSuite(holder, member, session, os.path.join(home, ".mitosis", "test-run.lock"))
+
+    def assert_ended_by(self, held, number):
+        os.kill(held.holder.pid, number)
+        held.holder.wait(timeout=30)
+        condition_within(lambda: session_is_gone(held.session), 30, "the end of every process in the suite's session")
+        self.assertTrue(turn_is_free(held.lock))
+
+    def test_a_killed_holder_ends_its_suite(self):
+        started, release = signal_files(self)
+        held = self.held_suite("echo $$ > {}; cat {} > /dev/null".format(shlex.quote(started), shlex.quote(release)), started)
+        self.assert_ended_by(held, signal.SIGKILL)
 
     def test_a_killed_holder_ends_a_suite_that_leaves_its_process_group(self):
-        outside = scratch.temporary_folder(self, "lh-turn-")
-        started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
-        os.mkfifo(release)
-        leaver = "import os, sys; os.setpgid(0, 0); open(sys.argv[1], 'w').write(str(os.getpid())); open(sys.argv[2]).read()"
-        command = "python3 -c {} {} {}".format(shlex.quote(leaver), shlex.quote(started), shlex.quote(release))
-        work = project_with(self, {}, scratch.sample_profile(suite={"command": command, "junit": None}))
+        started, release = signal_files(self)
+        held = self.held_suite(python_step(LEAVER, started, release), started)
+        self.assertNotEqual(os.getpgid(held.member), held.session)
+        self.assert_ended_by(held, signal.SIGKILL)
+
+    def test_a_killed_holder_ends_a_suite_whose_member_forks_as_the_holder_dies(self):
+        started, release = signal_files(self)
         home = scratch.make_home(self)
-        arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results_folder(self)]
-        holder = subprocess.Popen(
-            [sys.executable, scratch.LIGHTHOUSE, *arguments],
-            env=scratch.environment(home),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        self.addCleanup(ended_shell, holder)
-        suite_pid = condition_within(lambda: pid_in(started), 60, "the FEATURE suite's process id")
-        self.addCleanup(killed_if_recorded, started)
-        session = os.getsid(suite_pid)
-        self.assertNotEqual(os.getpgid(suite_pid), session)
-        os.kill(holder.pid, signal.SIGKILL)
-        holder.wait(timeout=30)
-        condition_within(lambda: session_is_gone(session), 30, "the end of every process in the suite's session")
-        self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
+        held = self.held_suite(python_step(FORKER, started, release, os.path.join(home, ".mitosis", "test-run.lock")), started, home)
+        self.assertNotEqual(os.getpgid(held.member), held.session)
+        self.assert_ended_by(held, signal.SIGKILL)
+
+    def test_a_terminated_holder_ends_an_orphan_its_suite_left(self):
+        started, release = signal_files(self)
+        held = self.held_suite(python_step(ORPHANER, started, release), started)
+        self.assertNotEqual(os.getpgid(held.member), held.session)
+        self.assert_ended_by(held, signal.SIGTERM)
 
     def test_a_daemon_left_by_setup_does_not_keep_the_turn(self):
         outside = scratch.temporary_folder(self, "lh-daemon-")

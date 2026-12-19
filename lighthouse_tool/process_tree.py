@@ -13,11 +13,15 @@ from lighthouse_tool import noninteractive
 FORWARDED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 SIGNAL_EXIT_BASE = 128
 LISTING = ["ps", "-A", "-o", "pid=,ppid="]
+STATE_LISTING = ["ps", "-A", "-o", "pid=,stat="]
 START_LISTING = ["ps", "-o", "lstart=", "-p"]
 START_FORMAT = "%a %b %d %H:%M:%S %Y"
 PROC_ROOT = "/proc"
 PROC_PARENT_FIELD = 4
 PROC_START_FIELD = 22
+PROC_STATE_INDEX = 0
+HALTED_STATES = ("T", "t", "Z", "X")
+ENDED_STATES = ("Z", "X")
 PROC_FIRST_FIELD_AFTER_NAME = 3
 BOOT_LINE = "btime"
 LISTING_SECONDS = 30.0
@@ -173,6 +177,73 @@ def frozen_tree(root: int) -> Set[int]:
         collected = collected | found
 
 
+def proc_states(root: str) -> Dict[int, str]:
+    try:
+        listed = sorted(int(name) for name in os.listdir(root) if name.isdigit())
+    except OSError:
+        return {}
+    found = {pid: proc_fields(root, pid) for pid in listed}
+    return {pid: fields[PROC_STATE_INDEX] for pid, fields in found.items() if fields}
+
+
+def ps_states() -> Dict[int, str]:
+    try:
+        listed = subprocess.run(
+            STATE_LISTING,
+            env=noninteractive.environment(os.environ),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=LISTING_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if listed.returncode != 0:
+        return {}
+    rows = [line.split() for line in listed.stdout.decode("utf-8", errors="replace").splitlines()]
+    return {int(row[0]): row[1] for row in rows if len(row) == 2 and row[0].isdigit()}
+
+
+def states() -> Dict[int, str]:
+    return proc_states(PROC_ROOT) if reads_proc() else ps_states()
+
+
+def in_session(pid: int, session: int) -> bool:
+    try:
+        return os.getsid(pid) == session
+    except OSError:
+        return False
+
+
+def session_states(session: int) -> Dict[int, str]:
+    own = os.getpid()
+    return {pid: state for pid, state in states().items() if pid != own and in_session(pid, session)}
+
+
+def signalled(pid: int, number: int) -> bool:
+    try:
+        os.kill(pid, number)
+    except OSError:
+        return False
+    return True
+
+
+def frozen_session(session: int) -> None:
+    while True:
+        running = [pid for pid, state in session_states(session).items() if not state.startswith(HALTED_STATES)]
+        stopped = [pid for pid in running if signalled(pid, signal.SIGSTOP)]
+        if not stopped:
+            return
+
+
+def kill_session(session: int) -> None:
+    frozen_session(session)
+    for pid, state in session_states(session).items():
+        if not state.startswith(ENDED_STATES):
+            send(pid, signal.SIGKILL)
+
+
 def has_exited(process: "subprocess.Popen[bytes]") -> bool:
     if process.returncode is not None:
         return True
@@ -220,6 +291,7 @@ def kill_tree(process: "subprocess.Popen[bytes]", grace_seconds: float = 0.0) ->
     for pid in frozen_tree(process.pid) | lingering:
         send(pid, signal.SIGKILL)
     send_group(process.pid, signal.SIGKILL)
+    kill_session(process.pid)
 
 
 def stop(process: "subprocess.Popen[bytes]", grace_seconds: float = 0.0) -> None:

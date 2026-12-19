@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from lighthouse_tool import process_tree
 from tests import scratch
@@ -476,6 +477,42 @@ class ProcReadingTest(unittest.TestCase):
         root = tempfile.mkdtemp(prefix="lh-noproc-")
         self.addCleanup(shutil.rmtree, root, True)
         self.assertFalse(process_tree.reads_proc(root))
+
+
+
+class SessionListings:
+    def __init__(self, listings):
+        self.listings = list(listings)
+        self.stopped = []
+
+    def session_states(self, session):
+        return self.listings.pop(0) if len(self.listings) > 1 else self.listings[0]
+
+    def signalled(self, pid, number):
+        if number == signal.SIGSTOP:
+            self.stopped.append(pid)
+        return True
+
+
+class FrozenSessionTest(unittest.TestCase):
+    def frozen(self, listings):
+        listed = SessionListings(listings)
+        with mock.patch.object(process_tree, "session_states", listed.session_states), mock.patch.object(process_tree, "signalled", listed.signalled):
+            process_tree.frozen_session(4242)
+        return listed.stopped
+
+    def test_a_member_born_after_the_first_listing_is_stopped(self):
+        stopped = self.frozen([{101: "S"}, {101: "T", 102: "S"}, {101: "T", 102: "T"}])
+        self.assertEqual(stopped, [101, 102])
+
+    def test_members_already_stopped_or_ended_are_left_alone(self):
+        stopped = self.frozen([{101: "T", 102: "Z", 103: "S"}, {101: "T", 102: "Z", 103: "T"}])
+        self.assertEqual(stopped, [103])
+
+    def test_a_member_that_refuses_the_signal_ends_the_freeze(self):
+        listed = SessionListings([{101: "S"}])
+        with mock.patch.object(process_tree, "session_states", listed.session_states), mock.patch.object(process_tree, "signalled", lambda pid, number: False):
+            process_tree.frozen_session(4242)
 
 
 if __name__ == "__main__":
