@@ -480,18 +480,30 @@ class ProcReadingTest(unittest.TestCase):
 
 
 
+LISTINGS_BEFORE_A_HANG = 50
+
+
 class SessionListings:
     def __init__(self, listings):
         self.listings = list(listings)
         self.stopped = []
+        self.killed = []
+        self.count = 0
 
     def session_states(self, session):
+        self.count += 1
+        if self.count > LISTINGS_BEFORE_A_HANG:
+            raise AssertionError("the sweep kept listing the session")
         return self.listings.pop(0) if len(self.listings) > 1 else self.listings[0]
 
     def signalled(self, pid, number):
         if number == signal.SIGSTOP:
             self.stopped.append(pid)
         return True
+
+    def send(self, pid, number):
+        if number == signal.SIGKILL:
+            self.killed.append(pid)
 
 
 class FrozenSessionTest(unittest.TestCase):
@@ -508,6 +520,26 @@ class FrozenSessionTest(unittest.TestCase):
     def test_members_already_stopped_or_ended_are_left_alone(self):
         stopped = self.frozen([{101: "T", 102: "Z", 103: "S"}, {101: "T", 102: "Z", 103: "T"}])
         self.assertEqual(stopped, [103])
+
+    def test_a_member_that_stays_out_of_the_stopped_state_ends_the_freeze(self):
+        stopped = self.frozen([{101: "D"}])
+        self.assertEqual(stopped, [101])
+
+    def test_a_member_born_during_the_kill_is_killed(self):
+        listed = SessionListings([{101: "T"}, {101: "T"}, {101: "Z", 102: "S"}, {101: "Z", 102: "Z"}])
+        with mock.patch.object(process_tree, "session_states", listed.session_states), mock.patch.object(
+            process_tree, "signalled", listed.signalled
+        ), mock.patch.object(process_tree, "send", listed.send):
+            process_tree.kill_session(4242)
+        self.assertEqual(listed.killed, [101, 102])
+
+    def test_a_member_that_outlives_its_kill_ends_the_kill(self):
+        listed = SessionListings([{101: "T"}, {101: "D"}])
+        with mock.patch.object(process_tree, "session_states", listed.session_states), mock.patch.object(
+            process_tree, "signalled", listed.signalled
+        ), mock.patch.object(process_tree, "send", listed.send):
+            process_tree.kill_session(4242)
+        self.assertEqual(listed.killed, [101])
 
     def test_a_member_that_refuses_the_signal_ends_the_freeze(self):
         listed = SessionListings([{101: "S"}])

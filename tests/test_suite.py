@@ -372,6 +372,20 @@ for number in range(300):
 open(sys.argv[2]).read()
 """
 
+GROUP_SERVICE = """import os, sys
+reader, writer = os.pipe()
+if os.fork() == 0:
+    os.setpgid(0, 0)
+    quiet = os.open(os.devnull, os.O_RDWR)
+    for stream in (0, 1, 2):
+        os.dup2(quiet, stream)
+    open(sys.argv[1], "w").write(str(os.getpid()))
+    os.write(writer, b"ready")
+    open(sys.argv[2]).read()
+    os._exit(0)
+os.read(reader, 5)
+"""
+
 ORPHANER = """import os, sys
 reader, writer = os.pipe()
 if os.fork() == 0:
@@ -472,6 +486,20 @@ class SuiteTest(unittest.TestCase):
         os.kill(daemon, 0)
         with open(release, "w", encoding="utf-8"):
             pass
+
+    def test_a_service_setup_leaves_in_its_own_group_reaches_the_suite(self):
+        outside = scratch.temporary_folder(self, "lh-service-")
+        release, recorded = os.path.join(outside, "release"), os.path.join(outside, "service.pid")
+        os.mkfifo(release)
+        profile = scratch.sample_profile(
+            setup={"command": python_step(GROUP_SERVICE, recorded, release)},
+            suite={"command": 'kill -0 "$(cat {})"'.format(shlex.quote(recorded)), "junit": None},
+        )
+        self.addCleanup(killed_if_recorded, recorded)
+
+        result = suite_in(self, project_with(self, {}, profile), scratch.make_home(self))
+
+        self.assertEqual(result["result"], "passed", result)
 
     def test_no_suite_writes_a_skipped_result_and_runs_nothing(self):
         counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")

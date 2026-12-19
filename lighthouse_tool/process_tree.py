@@ -230,18 +230,26 @@ def signalled(pid: int, number: int) -> bool:
 
 
 def frozen_session(session: int) -> None:
+    tried: Set[int] = set()
     while True:
-        running = [pid for pid, state in session_states(session).items() if not state.startswith(HALTED_STATES)]
-        stopped = [pid for pid in running if signalled(pid, signal.SIGSTOP)]
-        if not stopped:
+        running = {pid for pid, state in session_states(session).items() if not state.startswith(HALTED_STATES)} - tried
+        if not running:
             return
+        for pid in sorted(running):
+            signalled(pid, signal.SIGSTOP)
+        tried = tried | running
 
 
 def kill_session(session: int) -> None:
     frozen_session(session)
-    for pid, state in session_states(session).items():
-        if not state.startswith(ENDED_STATES):
+    killed: Set[int] = set()
+    while True:
+        left = {pid for pid, state in session_states(session).items() if not state.startswith(ENDED_STATES)} - killed
+        if not left:
+            return
+        for pid in sorted(left):
             send(pid, signal.SIGKILL)
+        killed = killed | left
 
 
 def has_exited(process: "subprocess.Popen[bytes]") -> bool:
@@ -285,13 +293,15 @@ def kill_tree(process: "subprocess.Popen[bytes]", grace_seconds: float = 0.0) ->
     if process.returncode is not None:
         send_group(process.pid, signal.SIGKILL)
         return
+    stopped_while_running = not has_exited(process)
     lingering = terminated_tree(process, grace_seconds) if grace_seconds > 0 else set()
     for pid in lingering:
         send(pid, signal.SIGSTOP)
     for pid in frozen_tree(process.pid) | lingering:
         send(pid, signal.SIGKILL)
     send_group(process.pid, signal.SIGKILL)
-    kill_session(process.pid)
+    if stopped_while_running:
+        kill_session(process.pid)
 
 
 def stop(process: "subprocess.Popen[bytes]", grace_seconds: float = 0.0) -> None:
