@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 from typing import Optional
@@ -35,3 +36,24 @@ def claim(results: str, run: str) -> None:
         raise not_empty(results) from None
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(json.dumps({"run": run}) + "\n")
+
+
+def claimed_run(results: str) -> str:
+    with open(os.path.join(results, CLAIM), encoding="utf-8") as handle:
+        try:
+            found = json.load(handle)
+        except ValueError:
+            found = None
+    run = found.get("run") if isinstance(found, dict) else None
+    if not isinstance(run, str) or not run or os.sep in run:
+        raise Refusal("{} names no run, so the results folder {} cannot be set aside".format(CLAIM, results))
+    return run
+
+
+def set_aside(results: str) -> str:
+    folder = os.path.realpath(results)
+    first = "{}.{}".format(folder, claimed_run(folder))
+    candidates = (first if number == 1 else "{}-{}".format(first, number) for number in itertools.count(1))
+    target = next(path for path in candidates if not os.path.lexists(path))
+    os.rename(folder, target)
+    return target

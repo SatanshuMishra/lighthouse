@@ -133,7 +133,7 @@ def ready_check(options: Any) -> Check:
     return lambda: check_passes(build_ready)
 
 
-def check_passes(check: str) -> bool:
+def check_passes(check: str, seconds: Optional[float] = None) -> bool:
     with process_tree.started(
         ["/bin/sh", "-c", check],
         0.0,
@@ -142,7 +142,22 @@ def check_passes(check: str) -> bool:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ) as process:
-        return process.wait() == 0
+        try:
+            return process.wait(timeout=seconds) == 0
+        except subprocess.TimeoutExpired:
+            return False
+
+
+def deadline_after(seconds: Optional[float]) -> Optional[float]:
+    return None if seconds is None else time.monotonic() + seconds
+
+
+def seconds_left(deadline: Optional[float]) -> Optional[float]:
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+def has_passed(deadline: Optional[float]) -> bool:
+    return deadline is not None and time.monotonic() >= deadline
 
 
 def wait_until(check: Check, every: float, ended: Callable[[], bool]) -> Tuple[bool, float]:

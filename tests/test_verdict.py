@@ -1,7 +1,9 @@
 import json
 import os
 import unittest
+from unittest import mock
 
+from lighthouse_tool import verdict
 from tests import scratch
 from tests import test_k3_verdict as k3
 
@@ -464,7 +466,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(line["unproven"], [])
         self.assertEqual(line["failures"], [])
 
-    def test_a_flaky_new_path_is_a_failure(self):
+    def test_a_flaky_new_path_never_blocks(self):
         findings = {
             "version": 1,
             "suite": {"result": "passed", "reason": None, "failures": [], "pre_existing": [], "flaky": [], "core": None, "feature": None},
@@ -479,9 +481,10 @@ class VerdictTest(unittest.TestCase):
 
         self.assertEqual(code, 0, stderr)
         line, _ = verdict_line(self, stdout, results)
-        self.assertEqual(line["verdict"], "failures")
+        self.assertEqual(line["verdict"], "green")
         self.assertEqual(line["flaky"], ["export writes a csv"])
         self.assertEqual(line["failures"], [])
+        self.assertFalse(os.path.exists(os.path.join(results, "flaky-failures.json")))
 
     def test_blocked(self):
         findings = {
@@ -500,6 +503,27 @@ class VerdictTest(unittest.TestCase):
         line, _ = verdict_line(self, stdout, results)
         self.assertEqual(line["verdict"], "blocked")
         self.assertEqual(line["reason"], "the suite is blocked: build: npm run build exited 1")
+
+    def test_a_skipped_suite_leaves_the_verdict_to_the_paths(self):
+        skipped = {
+            "result": "skipped",
+            "reason": "the caller runs the project's suite (--no-suite); lighthouse drove the product only",
+            "failures": [],
+            "pre_existing": [],
+            "flaky": [],
+            "core": None,
+            "feature": None,
+        }
+        findings = check_findings([checked_path(DIRECT_CHECK)], suite=skipped)
+        results = results_folder(self, ["evidence/export.txt"])
+        write_json(results, "suite.json", skipped)
+        write_json(results, "findings.json", findings)
+
+        with mock.patch.dict(os.environ, {"HOME": scratch.make_home(self)}):
+            judgement = verdict.judged_run(results)
+
+        self.assertEqual(verdict.verdict_of(judgement), "green")
+        self.assertEqual(verdict.verdict_line(judgement)["failures"], [])
 
     def test_a_blocked_verdict_names_every_blocked_part_on_one_line(self):
         findings = {
@@ -849,6 +873,16 @@ class MixedRunsTest(unittest.TestCase):
         self.assertEqual(line["verdict"], "unproven", line)
         self.assertIn("C1.1", line["unproven"])
         self.assertNotIn("C1.1", line["failures"])
+
+
+class ReportEvidenceTest(unittest.TestCase):
+    def test_the_report_links_each_evidence_file(self):
+        path = {**checked_path(DIRECT_CHECK), "evidence": ["evidence/open a.png", "evidence/open-a.log"]}
+        linked = verdict.path_line(path, "passed", None)
+        self.assertIn(
+            "evidence: [evidence/open a.png](evidence/open%20a.png), [evidence/open-a.log](evidence/open-a.log)", linked
+        )
+        self.assertTrue(verdict.path_line({**path, "evidence": []}, "passed", None).endswith("evidence: none"))
 
 
 if __name__ == "__main__":

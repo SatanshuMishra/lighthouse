@@ -6,6 +6,8 @@ lighthouse launch refuses a results folder that holds anything, and claims an ab
 
 A pipeline drive that relaunches lighthouse into the same folder now gets the refusal, exit 2, and must give each launch its own folder.
 
+A launch interrupted by SIGINT, SIGTERM, SIGHUP or SIGQUIT sets its own folder aside on the way out: after it ends its run and writes its blocked launch.json, it stops its start commands, removes its worktrees and renames the folder to `<results>.<run>`, with the run read from claim.json and `-2`, `-3` added when that name exists, so the next launch may use the same path. Every other non-empty folder, a finished run's included, is still refused. A launch killed by SIGKILL runs no handler and leaves its folder in place.
+
 ## Considered options
 
 - Moving an earlier launch's files aside before running: keeps the caller's contract, but still reuses the path, so two run records still name one folder.

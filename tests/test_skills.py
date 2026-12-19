@@ -596,7 +596,7 @@ class SkillsTest(unittest.TestCase):
             "profile measure": ["measured", "available"],
             "pr": ["title", "body", "body_file", "base", "head", "draft", "error", "schema", "errors"],
             "findings": ["written", "error", "schema", "errors"],
-            "retest": ["full", "changed", "retest", "surfaces", "carried"],
+            "retest": ["full", "changed", "retest", "carried"],
             "profile check": ["problems", "upgrades"],
             "profile publish": ["committed"],
             "spend": ["tokens", "minutes", "dollars"],

@@ -17,7 +17,7 @@ EMPTY_NAME = "run"
 STAMP_LENGTH = len(".YYYYMMDDTHHMMSSZ")
 UNSAFE_CHARACTER = re.compile(r"[^a-z0-9.-]")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-SUITE_RESULTS = ("passed", "failures", "blocked", "unproven")
+SUITE_RESULTS = ("passed", "failures", "blocked", "unproven", "skipped")
 RETRY_OUTCOMES = ("passed", "failed")
 OWN_SPEND = "own"
 RESULTS_SOURCES = (verdict.COMMITS, verdict.FINDINGS, verdict.SUITE, verdict.RETEST, mark.MARKS)
@@ -227,7 +227,6 @@ def gone_summary(start: Dict[str, Any]) -> Dict[str, Any]:
         "failures": None,
         "unproven": None,
         "flaky": None,
-        "flaky_failures": None,
         "build": None,
         "suite": None,
         "paths": None,
@@ -326,7 +325,6 @@ def summary_fields(
         "failures": length(line.get("failures")),
         "unproven": length(line.get("unproven")),
         "flaky": length(line.get("flaky")),
-        "flaky_failures": recorded_flaky_failures(results),
         "build": build_summary(found.get("build")),
         "suite": suite_summary(results) if results is not None else None,
         "paths": paths_summary(found.get("paths"), carried_names(results)),
@@ -337,12 +335,6 @@ def summary_fields(
         "spend_scope": OWN_SPEND,
         "imported": False,
     }
-
-
-def recorded_flaky_failures(results: Optional[str]) -> Optional[List[str]]:
-    found = verdict.optional_json(os.path.join(results, verdict.FLAKY_FAILURES)) if results is not None else None
-    names = found.get("flaky_failures") if isinstance(found, dict) else None
-    return names if isinstance(names, list) and all(isinstance(name, str) for name in names) else None
 
 
 def build_summary(build: Any) -> Optional[Dict[str, Any]]:

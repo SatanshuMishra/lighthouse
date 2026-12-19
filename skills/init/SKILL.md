@@ -43,7 +43,7 @@ Everything a run needs from lighthouse is in this skill and in what its commands
      - `driver`: the tool and how it drives this surface. Choose the project's own end-to-end tests, drive scripts or runner first; otherwise an industry-standard tool used without adding anything to the project.
      - `available`: false when this machine cannot reach it, such as hardware, a platform or a service this machine lacks; otherwise true. `lighthouse profile measure` later sets it from `reach`.
      - `reach`: a command that exits 0 when this machine can drive the surface with its driver, such as `npx playwright --version` or `vmlab capabilities --json`, run from the repository root.
-     - `sign_in`: `method` none when no sign-in is needed; otherwise prefer the project's own sign-in command or fixture (`command`), then a token request to the project's own API (`token`), then a web form filled by a Playwright script run under `lighthouse with-credentials` (`form`). Put the shell command in `command`, or null for none.
+     - `sign_in`: `method` none when no sign-in is needed; otherwise prefer the project's own sign-in command or fixture (`command`), then a token request to the project's own API (`token`), then a web form filled by a Playwright script run under `lighthouse with-credentials` (`form`). Put the shell command in `command`, or null for none. The command signs in, saving the signed-in state where the project's tests read it, and exits 0 only once signed in; a test of the sign-in page is not a sign-in. `lighthouse readiness` runs it against the product started from HEAD and lists a sign-in item when it fails.
      - `credentials`: the credential names it needs, never their values.
      - `trials`: 3 when the surface's output comes from a model or from randomness, otherwise 1.
    - `credentials`: `file`, the repository-relative path of the project's own gitignored test-credentials file when one exists, otherwise null; `names`, every credential name a surface needs, each mapped to `{"production": true}` when the entry is a production or live account and `{"production": false}` otherwise.
@@ -75,7 +75,7 @@ Everything a run needs from lighthouse is in this skill and in what its commands
          "driver": "Playwright, run with npx playwright test against http://localhost:4100/notes",
          "available": true,
          "reach": "npx playwright --version",
-         "sign_in": {"method": "form", "command": "npx playwright test e2e/sign-in.spec.ts"},
+         "sign_in": {"method": "form", "command": "npx playwright test e2e/auth.setup.ts"},
          "credentials": ["NOTES_TEST_EMAIL", "NOTES_TEST_PASSWORD"],
          "trials": 1
        }

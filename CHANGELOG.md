@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0
+
+- `lighthouse launch` takes `--no-suite`, which skips the project's suite on core and FEATURE and records it as skipped at the caller's request, never as unproven. `lighthouse suite --no-suite` still sets up and builds the FEATURE worktree, so execute runs in a prepared tree. `lighthouse launch --help` prints launch's usage, naming every flag, on stdout with exit 0 and starts nothing, so a caller can tell whether this lighthouse takes `--no-suite`.
+- A flaky path no longer makes the verdict failures; it is listed beside the verdict (reverses ADR-0017, owner decision 2026-12-18).
+- An interrupted launch moves its own results folder aside, so the next launch can claim the path.
+- A relaunch with `--previous` re-checks only the failed and unproven paths plus the passed paths on surfaces the changes since that run touch, and carries the rest forward with their evidence. A core tip that was rewound or rewritten since that run still means a full retest.
+- `lighthouse readiness` proves sign-in against the product started from HEAD, gives the ready wait and each sign-in command ten minutes, and removes its worktree and stops the product when it ends. A later readiness removes a killed one's worktree and holder folder only when that folder is a private folder of this user whose owner is gone.
+- `lighthouse suite` takes the machine-wide test-run turn the pipeline uses (`~/.mitosis/test-run.lock`), skipping it when an ancestor already holds it, so one suite runs on the machine at a time. Only lighthouse suite holds the lock: each setup, build, suite and rerun command runs under a watcher that, when lighthouse suite dies, freezes every process of the command's session and then kills them, so a killed lighthouse suite frees the turn and ends its suite, and a daemon a step leaves running holds nothing.
+- Stopping a process lighthouse started while it still runs, on an interrupt, a timeout or an error, now also ends every process of its session, freezing them first so none can start another; a step that ends on its own still has only its process group killed, so a service setup leaves for the suite survives.
+- The report links every evidence file, and the driver keeps one screenshot per screen path.
+
 ## 0.11.0
 
 - `lighthouse wait` requires `--pid-file`, the file holding the awaited process's id, beside `--exit-file`. It refuses with exit 2 when that file does not exist, since a process that never recorded its id never started and nothing will write its exit file, and it ends with ready false, exited true, `status` null and a `reason` when the recorded process is gone and its exit file is still missing five seconds later. An exit file older than the pid file, or a process that started outside the pid file's time window, no longer counts. It still puts no time limit on a running process. A wait on an exit file whose writer was refused had no end: a driver waited 305 minutes on one.

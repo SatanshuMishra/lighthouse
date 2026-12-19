@@ -8,7 +8,7 @@ import subprocess
 import urllib.parse
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from lighthouse_tool import noninteractive
+from lighthouse_tool import noninteractive, process_tree
 from lighthouse_tool import repo as repository
 from lighthouse_tool.ports import port_map, port_pair, with_build_ports
 from lighthouse_tool.repo import Parser, Refusal, require_root
@@ -324,7 +324,54 @@ def with_credentials(arguments: List[str]) -> Outcome:
     if (options.sign_in is None) == (not given) or (options.sign_in is None and options.port):
         raise Refusal(WITH_CREDENTIALS_USAGE)
     root, profile = located(options.repo, options.profile)
-    command = given if options.sign_in is None else sign_in_command(profile, options.sign_in, port_map(options.port))
+    if options.sign_in is None:
+        return credentialed(root, profile, given, options.cwd or root)
+    return signed_in_outcome(root, profile, options.sign_in, options.cwd or root, port_map(options.port))
+
+
+def signed_in(
+    root: str, profile: Dict[str, Any], index: int, cwd: str, ports: Dict[int, int], seconds: Optional[float] = None
+) -> Tuple[int, str]:
+    code, stdout, stderr = signed_in_outcome(root, profile, index, cwd, ports, seconds)
+    return code, last_line("\n".join(text for text in (stdout, stderr) if text))
+
+
+def signed_in_outcome(
+    root: str, profile: Dict[str, Any], index: int, cwd: str, ports: Dict[int, int], seconds: Optional[float] = None
+) -> Outcome:
+    return credentialed(root, profile, sign_in_command(profile, index, ports), cwd, seconds)
+
+
+def last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
+def completed_run(
+    command: List[str], cwd: str, env: Dict[str, str], seconds: Optional[float]
+) -> "subprocess.CompletedProcess[str]":
+    if seconds is None:
+        return subprocess.run(
+            command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace"
+        )
+    with process_tree.started(
+        command,
+        0.0,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+    ) as process:
+        stdout, stderr = process.communicate(timeout=seconds)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def credentialed(
+    root: str, profile: Dict[str, Any], command: List[str], cwd: str, seconds: Optional[float] = None
+) -> Outcome:
     path = credentials_path(root, profile) or ""
     refusing = [problem for problem in file_problems(root, profile) if problem["kind"] in REFUSING_KINDS]
     if refusing:
@@ -336,20 +383,13 @@ def with_credentials(arguments: List[str]) -> Outcome:
         )
     entries = read_entries(path)
     filled = {name: value for name, value in entries.items() if value}
+    env = {
+        **noninteractive.environment(os.environ),
+        **filled,
+        FILLED_VARIABLE: ",".join(dict.fromkeys([*filled_names(), *filled])),
+    }
     try:
-        completed = subprocess.run(
-            command,
-            cwd=options.cwd or root,
-            env={
-                **noninteractive.environment(os.environ),
-                **filled,
-                FILLED_VARIABLE: ",".join(dict.fromkeys([*filled_names(), *filled])),
-            },
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-        )
+        completed = completed_run(command, cwd, env, seconds)
     except OSError as error:
         message = redacted("cannot run {}: {}".format(command[0], error.strerror or error), filled.items())
         return 2, json.dumps({"error": message}), "lighthouse with-credentials: {}".format(message)

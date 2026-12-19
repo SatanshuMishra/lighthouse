@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import ExitStack
-from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, NamedTuple, Optional, Tuple, TypeVar, Union
 
 from lighthouse_tool import credentials, noninteractive, process_tree, suite, wait
 from lighthouse_tool import repo as repository
@@ -1411,7 +1411,7 @@ def measure(root: str, profile: Dict[str, Any], holder: str) -> Tuple[Dict[str, 
         for step, command in ((step, suite.step_command(profile, step)) for step in MEASURED_STEPS)
         if command is not None
     }
-    start_seconds, ready = started_ready(root, profile, os.path.join(holder, "start.log"))
+    start_seconds, ready, _ = while_started(root, profile, os.path.join(holder, "start.log"), lambda: None)
     reached = {
         item["name"]: timed_step(root, "reach", command, log_path, profile, hidden)
         for item, command in ((item, reach_command(item)) for item in surfaces(profile))
@@ -1429,23 +1429,32 @@ def measure(root: str, profile: Dict[str, Any], holder: str) -> Tuple[Dict[str, 
     return measured, {name: code == 0 for name, (code, _) in reached.items()}
 
 
-def ready_check(root: str, ready: str, start_log: str) -> wait.Check:
+def ready_check(root: str, ready: str, start_log: str, deadline: Optional[float] = None) -> wait.Check:
     text = ready.strip()
     if wait.requestable(text):
         url = wait.checked_url(text)
         return lambda: wait.url_answers(url)
     if command_fault(root, ready) is None:
         command = "cd {} && {}".format(shlex.quote(root), ready)
-        return lambda: wait.check_passes(command)
+        return lambda: wait.check_passes(command, wait.seconds_left(deadline))
     return lambda: wait.log_holds(start_log, ready)
 
 
-def started_ready(root: str, profile: Dict[str, Any], start_log: str) -> Tuple[Optional[float], Optional[bool]]:
+Acted = TypeVar("Acted")
+
+
+def while_started(
+    root: str,
+    profile: Dict[str, Any],
+    start_log: str,
+    action: Callable[[], Acted],
+    deadline: Optional[float] = None,
+) -> Tuple[Optional[float], Optional[bool], Optional[Acted]]:
     command = suite.step_command(profile, "start")
     ready = section(profile, "start").get("ready")
     if command is None or not isinstance(ready, str):
-        return None, None
-    check = ready_check(root, ready, start_log)
+        return None, None, action()
+    check = ready_check(root, ready, start_log, deadline)
     with open(start_log, "wb") as output, ExitStack() as owning:
         try:
             process = owning.enter_context(
@@ -1460,6 +1469,10 @@ def started_ready(root: str, profile: Dict[str, Any], start_log: str) -> Tuple[O
                 )
             )
         except OSError:
-            return None, False
-        passed, seconds = wait.wait_until(check, READY_POLL_SECONDS, lambda: process_tree.has_exited(process))
-    return (rounded(seconds), True) if passed else (None, False)
+            return None, False, None
+        passed, seconds = wait.wait_until(
+            check, READY_POLL_SECONDS, lambda: process_tree.has_exited(process) or wait.has_passed(deadline)
+        )
+        if not passed:
+            return None, False, None
+        return rounded(seconds), True, action()

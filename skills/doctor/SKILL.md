@@ -51,7 +51,7 @@ Everything a run needs from lighthouse is in this skill and in what its commands
          "driver": "Playwright, run with npx playwright test against http://localhost:4100/notes",
          "available": true,
          "reach": "npx playwright --version",
-         "sign_in": {"method": "form", "command": "npx playwright test e2e/sign-in.spec.ts"},
+         "sign_in": {"method": "form", "command": "npx playwright test e2e/auth.setup.ts"},
          "credentials": ["NOTES_TEST_EMAIL", "NOTES_TEST_PASSWORD"],
          "trials": 1
        }
@@ -83,7 +83,6 @@ Everything a run needs from lighthouse is in this skill and in what its commands
      - `measured`: write nothing by hand; the `lighthouse profile measure` run in step 4 records the durations. Before it runs, give each surface that has no `reach` a command that exits 0 when this machine can drive the surface with its driver, such as `npx playwright --version` or `vmlab capabilities --json`.
 4. Run `lighthouse profile check --repo <repo>` again. When it still fails, stop and report every remaining problem, so a caller treats the profile as blocked. When it passes and step 1 listed the `measured` upgrade, or after any repair in step 3, run `lighthouse profile measure --repo <repo>`, a long step. First make a folder outside the repository with `mktemp -d` and use the path it prints as `<folder>`, so the repository gains no file. In a lighthouse:test child session, run `lighthouse profile measure --repo <repo> > <folder>/measure.out 2>&1 < /dev/null` in the foreground, as one Bash call with its timeout argument set to 604800000 and never with run_in_background, as lighthouse:test says of every long step, and never end the turn while it runs. In any other session, start `lighthouse profile measure --repo <repo> > <folder>/measure.out 2>&1 < /dev/null` with run_in_background, then wait for that command's completion notice, running nothing else meanwhile, never polling it, never sleeping and never stopping it. Once it has ended, read `<folder>/measure.out` for what measure printed. It runs setup, build, the start command, the readiness check and each surface's `reach` command once, never the suite, records their durations in the profile's `measured` object and sets each surface's `available` from its `reach` command's exit, writing no file but `.lighthouse/profile.json`.
 5. Run `lighthouse credentials check --repo <repo>`. Report each missing or empty name as a readiness item, naming the file it belongs in and never a value.
-6. For each surface whose `sign_in` records a command, run it through `lighthouse with-credentials --repo <repo> --sign-in <the surface's position in the profile's surfaces, counted from 0>`, which runs the recorded command as the profile writes it, so no profile text is copied into a shell line. Pass no `--profile`: lighthouse then reads the profile at the root of the repository `--repo` is in, the one doctor just checked. Report a sign-in that fails as a readiness item for that surface. Never print, ask for or accept a credential value.
 
 ## Asking
 

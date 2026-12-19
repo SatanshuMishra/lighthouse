@@ -42,7 +42,7 @@ Not reached, so neither passed nor failed; never counted as passed.
 Failed once and passed on retry, or passed some but not every trial.
 
 **Flaky failure**:
-A flaky acceptance-line check or flaky new-behaviour path, which makes the verdict failures although the verdict line lists it only under flaky; lighthouse verdict names each in flaky-failures.json, the report and the run summary.
+A flaky acceptance-line check or flaky new-behaviour path; like a flaky suite test or neighbour, it is listed under the verdict line's flaky and never makes the verdict failures.
 _Avoid_: flaky path, when the suite and neighbours are meant too
 
 **Results folder**:

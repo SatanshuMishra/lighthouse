@@ -1,5 +1,7 @@
 import json
 import os
+import shutil
+import signal
 import unittest
 from typing import Any, Dict, List, Sequence
 from unittest import mock
@@ -130,6 +132,34 @@ class ResultsClaimTest(unittest.TestCase):
             results.claim(folder, OTHER_RUN)
         self.assertIn(folder, str(raised.exception))
         self.assertEqual(read_json(os.path.join(folder, "claim.json")), {"run": RUN})
+
+    def test_an_interrupted_launch_sets_its_folder_aside_for_the_next_claim(self):
+        folder = os.path.join(scratch.temporary_folder(self, "lh-claim-interrupted-"), "results")
+        aside = "{}.{}".format(os.path.realpath(folder), RUN)
+        self.addCleanup(shutil.rmtree, aside, ignore_errors=True)
+        results.claim(folder, RUN)
+        code, printed, told = launch.interrupted(None, folder, signal.SIGTERM, None)
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertFalse(os.path.exists(folder))
+        self.assertEqual(read_json(os.path.join(aside, "claim.json")), {"run": RUN})
+        left = read_json(os.path.join(aside, "launch.json"))
+        self.assertEqual(left, json.loads(printed))
+        self.assertEqual(left["verdict"], "blocked")
+        self.assertIn("SIGTERM", left["reason"])
+        self.assertIn(aside, told)
+        results.claim(folder, "next")
+        self.assertEqual(read_json(os.path.join(folder, "claim.json")), {"run": "next"})
+
+    def test_a_second_interrupted_launch_on_one_path_is_set_aside_beside_the_first(self):
+        folder = os.path.join(scratch.temporary_folder(self, "lh-claim-twice-interrupted-"), "results")
+        aside = "{}.{}".format(os.path.realpath(folder), RUN)
+        for path in (aside, aside + "-2"):
+            self.addCleanup(shutil.rmtree, path, ignore_errors=True)
+        for _ in range(2):
+            results.claim(folder, RUN)
+            launch.interrupted(None, folder, signal.SIGINT, None)
+        self.assertFalse(os.path.exists(folder))
+        self.assertEqual(read_json(os.path.join(aside + "-2", "claim.json")), {"run": RUN})
 
 
 if __name__ == "__main__":

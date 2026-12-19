@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from enum import Enum
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, TypeVar
 
-from lighthouse_tool import credentials, noninteractive, process_tree
+from lighthouse_tool import credentials, noninteractive, process_tree, turn
 from lighthouse_tool import repo as repository
 from lighthouse_tool.records import write_atomically
 from lighthouse_tool.repo import Parser, Refusal, checked_git, require_root
@@ -78,6 +78,7 @@ class FeatureBuild(NamedTuple):
 
 NOTHING_FOUND = Classification([], [], [])
 CORE_NOT_RUN = CoreBuild(None, None, None)
+SKIPPED_REASON = "the caller runs the project's suite (--no-suite); lighthouse drove the product only"
 
 
 def parser(subcommand: str) -> Parser:
@@ -89,6 +90,7 @@ def parser(subcommand: str) -> Parser:
         arguments.add_argument("--feature", required=True)
     if subcommand == "suite":
         arguments.add_argument("--profile")
+        arguments.add_argument("--no-suite", action="store_true")
     return arguments
 
 
@@ -113,13 +115,51 @@ def release_command(options: argparse.Namespace) -> Dict[str, Any]:
 def suite_command(options: argparse.Namespace) -> Dict[str, Any]:
     root = require_root(options.repo)
     worktrees = make_worktrees(root, options.core, options.feature, options.results)
-    profile = chosen_profile(root, worktrees["feature"]["path"], options.profile)
     folder = os.path.realpath(options.results)
-    store = core_store_path(root, profile, worktrees["core"]["commit"])
-    result = compare_builds(profile, hidden_values(root, profile), folder, worktrees, store)
+    suite_step = prepared_only if options.no_suite else compared
+    result = suite_step(root, options, folder, worktrees)
     with open(os.path.join(folder, "suite.json"), "w", encoding="utf-8") as handle:
         handle.write(json.dumps(result, indent=2) + "\n")
     return result
+
+
+def skipped() -> Dict[str, Any]:
+    return {
+        "result": "skipped",
+        "reason": SKIPPED_REASON,
+        "failures": [],
+        "pre_existing": [],
+        "flaky": [],
+        "core": None,
+        "feature": None,
+    }
+
+
+def prepared_only(
+    root: str, options: argparse.Namespace, folder: str, worktrees: Dict[str, Dict[str, str]]
+) -> Dict[str, Any]:
+    profile = chosen_profile(root, worktrees["feature"]["path"], options.profile)
+    log_path = build_log(folder, "feature")
+    open(log_path, "w", encoding="utf-8").close()
+    problem = prepare(profile, hidden_values(root, profile), worktrees["feature"]["path"], "feature", log_path)
+    if problem is not None:
+        return suite_result("blocked", feature_not_built(problem), NOTHING_FOUND, None, None)
+    return skipped()
+
+
+def build_log(folder: str, build: str) -> str:
+    return os.path.join(folder, "suite-{}.log".format(build))
+
+
+def feature_not_built(problem: Optional[str]) -> str:
+    return "FEATURE did not build: {}".format(problem)
+
+
+def compared(root: str, options: argparse.Namespace, folder: str, worktrees: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
+    profile = chosen_profile(root, worktrees["feature"]["path"], options.profile)
+    store = core_store_path(root, profile, worktrees["core"]["commit"])
+    with turn.held("lighthouse suite --repo {} --feature {}".format(root, options.feature)) as turn_pipe:
+        return compare_builds(profile, hidden_values(root, profile), folder, worktrees, store, turn_pipe)
 
 
 def resolved(root: str, branch: str) -> str:
@@ -319,7 +359,14 @@ def hidden_values(root: str, profile: Dict[str, Any]) -> credentials.Secrets:
 
 
 def run_step(
-    step: str, command: str, worktree: str, build: str, log_path: str, profile: Dict[str, Any], hidden: credentials.Secrets
+    step: str,
+    command: str,
+    worktree: str,
+    build: str,
+    log_path: str,
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    turn_pipe: Optional[int] = None,
 ) -> StepRun:
     append_log(log_path, "$ {}: {}\n".format(step, command), hidden)
     with tempfile.TemporaryFile() as output:
@@ -327,13 +374,14 @@ def run_step(
             try:
                 process = owning.enter_context(
                     process_tree.started(
-                        ["/bin/sh", "-c", command],
+                        turn.watched_command(["/bin/sh", "-c", command], turn_pipe),
                         0.0,
                         cwd=worktree,
                         env={**noninteractive.environment(os.environ), "LIGHTHOUSE_BUILD": build},
                         stdin=subprocess.DEVNULL,
                         stdout=output,
                         stderr=subprocess.STDOUT,
+                        pass_fds=turn.passed_pipe(turn_pipe),
                     )
                 )
             except OSError as error:
@@ -351,13 +399,18 @@ def append_log(log_path: str, text: str, hidden: credentials.Secrets) -> None:
 
 
 def prepare(
-    profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    build: str,
+    log_path: str,
+    turn_pipe: Optional[int] = None,
 ) -> Optional[str]:
     for step in PREPARATION_STEPS:
         command = step_command(profile, step)
         if command is None:
             continue
-        outcome = run_step(step, command, worktree, build, log_path, profile, hidden)
+        outcome = run_step(step, command, worktree, build, log_path, profile, hidden, turn_pipe)
         if outcome.problem is not None:
             return outcome.problem
         if outcome.exit != 0:
@@ -391,10 +444,18 @@ def unread_reports_problem(unread: List[str]) -> str:
     return "the JUnit reports {} are missing or unreadable after the suite ran".format(", ".join(unread))
 
 
-def run_suite(profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str) -> SuiteRun:
+def run_suite(
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    build: str,
+    log_path: str,
+    turn_pipe: Optional[int] = None,
+) -> SuiteRun:
     reports = junit_reports(profile)
     clear_reports(worktree, reports or [])
-    outcome = run_step("suite", step_command(profile, "suite") or "", worktree, build, log_path, profile, hidden)
+    command = step_command(profile, "suite") or ""
+    outcome = run_step("suite", command, worktree, build, log_path, profile, hidden, turn_pipe)
     if outcome.problem is not None:
         return SuiteRun(None, outcome.problem, None)
     if outcome.exit in UNRUNNABLE_EXITS:
@@ -603,7 +664,13 @@ def filled_rerun(template: str, failing: List[str], names: Dict[str, str]) -> st
 
 
 def run_failed_tests(
-    profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str, first: SuiteRun
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    build: str,
+    log_path: str,
+    first: SuiteRun,
+    turn_pipe: Optional[int] = None,
 ) -> Optional[SuiteRun]:
     template = rerun_template(profile)
     reports = junit_reports(profile)
@@ -614,7 +681,8 @@ def run_failed_tests(
     if any(test_id not in names for test_id in failing):
         return None
     clear_reports(worktree, reports)
-    outcome = run_step("rerun", filled_rerun(template, failing, names), worktree, build, log_path, profile, hidden)
+    rerun = filled_rerun(template, failing, names)
+    outcome = run_step("rerun", rerun, worktree, build, log_path, profile, hidden, turn_pipe)
     if outcome.problem is not None or outcome.exit in UNRUNNABLE_EXITS:
         return None
     written = [report for report in read_reports(worktree, reports).values() if report is not None]
@@ -627,10 +695,16 @@ def run_failed_tests(
 
 
 def rerun_suite(
-    profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, build: str, log_path: str, first: SuiteRun
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    build: str,
+    log_path: str,
+    first: SuiteRun,
+    turn_pipe: Optional[int] = None,
 ) -> SuiteRun:
-    targeted = run_failed_tests(profile, hidden, worktree, build, log_path, first)
-    return targeted if targeted is not None else run_suite(profile, hidden, worktree, build, log_path)
+    targeted = run_failed_tests(profile, hidden, worktree, build, log_path, first, turn_pipe)
+    return targeted if targeted is not None else run_suite(profile, hidden, worktree, build, log_path, turn_pipe)
 
 
 def reused_core(stored: Tuple[SuiteRun, str, Optional[Dict[str, bool]]], log_path: str) -> CoreBuild:
@@ -647,29 +721,39 @@ def reused_core(stored: Tuple[SuiteRun, str, Optional[Dict[str, bool]]], log_pat
 
 
 def confirmed_core(
-    profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, log_path: str, first: SuiteRun
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    log_path: str,
+    first: SuiteRun,
+    turn_pipe: Optional[int] = None,
 ) -> Tuple[SuiteRun, Optional[float], bool]:
     if first.problem is not None:
         return first, None, False
     if not has_failures(first):
         return first, None, True
-    reran, rerun_minutes = timed(lambda: rerun_suite(profile, hidden, worktree, "core", log_path, first))
+    reran, rerun_minutes = timed(lambda: rerun_suite(profile, hidden, worktree, "core", log_path, first, turn_pipe))
     if reran.problem is not None:
         return first, rerun_minutes, False
     return confirmed_failures(first, reran), rerun_minutes, True
 
 
 def core_build(
-    profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, log_path: str, store: Optional[str]
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    log_path: str,
+    store: Optional[str],
+    turn_pipe: Optional[int] = None,
 ) -> CoreBuild:
     stored = stored_core(store)
     if stored is not None:
         return reused_core(stored, log_path)
-    problem, prepare_minutes = timed(lambda: prepare(profile, hidden, worktree, "core", log_path))
+    problem, prepare_minutes = timed(lambda: prepare(profile, hidden, worktree, "core", log_path, turn_pipe))
     if problem is not None:
         return CoreBuild(problem, None, None)
-    first, suite_minutes = timed(lambda: run_suite(profile, hidden, worktree, "core", log_path))
-    baseline, rerun_minutes, storable = confirmed_core(profile, hidden, worktree, log_path, first)
+    first, suite_minutes = timed(lambda: run_suite(profile, hidden, worktree, "core", log_path, turn_pipe))
+    baseline, rerun_minutes, storable = confirmed_core(profile, hidden, worktree, log_path, first, turn_pipe)
     if storable:
         store_core(store, baseline, log_path, first)
     summary = {
@@ -681,11 +765,17 @@ def core_build(
     return CoreBuild(None, baseline, summary)
 
 
-def feature_build(profile: Dict[str, Any], hidden: credentials.Secrets, worktree: str, log_path: str) -> FeatureBuild:
-    problem, prepare_minutes = timed(lambda: prepare(profile, hidden, worktree, "feature", log_path))
+def feature_build(
+    profile: Dict[str, Any],
+    hidden: credentials.Secrets,
+    worktree: str,
+    log_path: str,
+    turn_pipe: Optional[int] = None,
+) -> FeatureBuild:
+    problem, prepare_minutes = timed(lambda: prepare(profile, hidden, worktree, "feature", log_path, turn_pipe))
     if problem is not None:
         return FeatureBuild(problem, None, prepare_minutes, 0.0)
-    first, suite_minutes = timed(lambda: run_suite(profile, hidden, worktree, "feature", log_path))
+    first, suite_minutes = timed(lambda: run_suite(profile, hidden, worktree, "feature", log_path, turn_pipe))
     return FeatureBuild(None, first, prepare_minutes, suite_minutes)
 
 
@@ -700,12 +790,13 @@ def both_builds(
     worktrees: Dict[str, Dict[str, str]],
     logs: Dict[str, str],
     store: Optional[str],
+    turn_pipe: Optional[int] = None,
 ) -> Tuple[CoreBuild, FeatureBuild]:
     def build_core() -> CoreBuild:
-        return core_build(profile, hidden, worktrees["core"]["path"], logs["core"], store)
+        return core_build(profile, hidden, worktrees["core"]["path"], logs["core"], store, turn_pipe)
 
     def build_feature() -> FeatureBuild:
-        return feature_build(profile, hidden, worktrees["feature"]["path"], logs["feature"])
+        return feature_build(profile, hidden, worktrees["feature"]["path"], logs["feature"], turn_pipe)
 
     if runs_isolated(profile):
         core_built, feature_built = process_tree.in_parallel([build_core, build_feature])
@@ -723,16 +814,17 @@ def compare_builds(
     folder: str,
     worktrees: Dict[str, Dict[str, str]],
     store: Optional[str] = None,
+    turn_pipe: Optional[int] = None,
 ) -> Dict[str, Any]:
-    logs = {build: os.path.join(folder, "suite-{}.log".format(build)) for build in BUILDS}
+    logs = {build: build_log(folder, build) for build in BUILDS}
     for log_path in logs.values():
         open(log_path, "w", encoding="utf-8").close()
     feature_path = worktrees["feature"]["path"]
-    core_built, feature_built = both_builds(profile, hidden, worktrees, logs, store)
+    core_built, feature_built = both_builds(profile, hidden, worktrees, logs, store, turn_pipe)
     core = core_built.summary
     first = feature_built.first
     if first is None:
-        return suite_result("blocked", "FEATURE did not build: {}".format(feature_built.problem), NOTHING_FOUND, core, None)
+        return suite_result("blocked", feature_not_built(feature_built.problem), NOTHING_FOUND, core, None)
     feature = {
         **build_summary(first, logs["feature"], feature_built.prepare_minutes, feature_built.suite_minutes),
         "rerun_minutes": None,
@@ -744,7 +836,7 @@ def compare_builds(
     if not has_failures(first):
         return suite_result("passed", baseline_reason, NOTHING_FOUND, core, feature)
     second, rerun_minutes = timed(
-        lambda: rerun_suite(profile, hidden, feature_path, "feature", logs["feature"], first)
+        lambda: rerun_suite(profile, hidden, feature_path, "feature", logs["feature"], first, turn_pipe)
     )
     feature = {**feature, "rerun_minutes": rerun_minutes}
     if second.problem is not None:

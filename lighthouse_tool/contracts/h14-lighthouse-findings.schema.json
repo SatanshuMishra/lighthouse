@@ -35,7 +35,8 @@
             "passed",
             "failures",
             "blocked",
-            "unproven"
+            "unproven",
+            "skipped"
           ]
         },
         "reason": {

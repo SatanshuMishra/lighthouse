@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shlex
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import time
 import unittest
+from typing import NamedTuple
+from unittest import mock
 
 from lighthouse_tool import process_tree, suite
 from lighthouse_tool import profile as profile_tool
@@ -279,7 +282,283 @@ FEATURE_FAILS = 'test "$LIGHTHOUSE_BUILD" = core'
 CLEAN_REPORT = "cp reports/clean.xml report.xml"
 
 
+TURN_IS_HELD = (
+    "python3 -c \"import fcntl, os, sys; "
+    "descriptor = os.open(os.path.join(os.environ['HOME'], '.mitosis', 'test-run.lock'), os.O_RDWR | os.O_CREAT, 0o644)\n"
+    "try:\n    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+    "except BlockingIOError:\n    sys.exit(0)\n"
+    "sys.exit(1)\""
+)
+
+
+def turn_is_free(lock):
+    descriptor = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def in_session(pid, session):
+    try:
+        return os.getsid(pid) == session
+    except OSError:
+        return False
+
+
+def members_of(session):
+    listing = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, check=True).stdout
+    rows = [line.split() for line in listing.splitlines() if line.strip()]
+    return [int(row[0]) for row in rows if not row[1].startswith("Z") and in_session(int(row[0]), session)]
+
+
+def session_is_gone(session):
+    return not members_of(session)
+
+
+def ended_members(session):
+    for pid in members_of(session):
+        process_tree.send(pid, signal.SIGKILL)
+
+
+def killed_if_recorded(path):
+    pid = pid_in(path)
+    if pid is not None:
+        process_tree.send(pid, signal.SIGKILL)
+
+
+def signal_files(test):
+    outside = scratch.temporary_folder(test, "lh-turn-")
+    started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
+    os.mkfifo(release)
+    return started, release
+
+
+def python_step(code, *arguments):
+    return " ".join(["python3", "-c", shlex.quote(code), *(shlex.quote(argument) for argument in arguments)])
+
+
+class HeldSuite(NamedTuple):
+    holder: "subprocess.Popen[bytes]"
+    member: int
+    session: int
+    lock: str
+
+
+LEAVER = """import os, sys
+os.setpgid(0, 0)
+open(sys.argv[1], "w").write(str(os.getpid()))
+open(sys.argv[2]).read()
+"""
+
+FORKER = """import fcntl, os, sys
+os.setpgid(0, 0)
+turn = os.open(sys.argv[3], os.O_RDWR)
+open(sys.argv[1], "w").write(str(os.getpid()))
+while True:
+    try:
+        fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except BlockingIOError:
+        pass
+fcntl.flock(turn, fcntl.LOCK_UN)
+for number in range(300):
+    if os.fork() == 0:
+        open(sys.argv[2]).read()
+        os._exit(0)
+open(sys.argv[2]).read()
+"""
+
+GROUP_SERVICE = """import os, sys
+reader, writer = os.pipe()
+if os.fork() == 0:
+    os.setpgid(0, 0)
+    quiet = os.open(os.devnull, os.O_RDWR)
+    for stream in (0, 1, 2):
+        os.dup2(quiet, stream)
+    open(sys.argv[1], "w").write(str(os.getpid()))
+    os.write(writer, b"ready")
+    open(sys.argv[2]).read()
+    os._exit(0)
+os.read(reader, 5)
+"""
+
+ORPHANER = """import os, sys
+reader, writer = os.pipe()
+if os.fork() == 0:
+    if os.fork() == 0:
+        os.setpgid(0, 0)
+        os.write(writer, str(os.getpid()).encode())
+        open(sys.argv[2]).read()
+    os._exit(0)
+os.wait()
+orphan = os.read(reader, 32).decode()
+open(sys.argv[1], "w").write(orphan)
+open(sys.argv[2]).read()
+"""
+
+
+DAEMON = """import os
+import sys
+
+if os.fork() == 0:
+    os.setsid()
+    with open(sys.argv[2], "w", encoding="utf-8") as recorded:
+        recorded.write(str(os.getpid()))
+    with open(sys.argv[1], encoding="utf-8") as release:
+        release.read()
+    os._exit(0)
+"""
+
+
 class SuiteTest(unittest.TestCase):
+    def test_the_suite_runs_inside_the_shared_test_run_turn(self):
+        profile = scratch.sample_profile(suite={"command": TURN_IS_HELD, "junit": None})
+        result = suite_of(self, project_with(self, {}, profile))
+        self.assertEqual(result["result"], "passed", result)
+
+    def held_suite(self, command, started, home=None):
+        work = project_with(self, {}, scratch.sample_profile(suite={"command": command, "junit": None}))
+        home = home or scratch.make_home(self)
+        arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results_folder(self)]
+        holder = subprocess.Popen(
+            [sys.executable, scratch.LIGHTHOUSE, *arguments],
+            env=scratch.environment(home),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(ended_shell, holder)
+        member = condition_within(lambda: pid_in(started), 60, "a process id from the FEATURE suite")
+        session = os.getsid(member)
+        self.addCleanup(ended_members, session)
+        return HeldSuite(holder, member, session, os.path.join(home, ".mitosis", "test-run.lock"))
+
+    def assert_ended_by(self, held, number):
+        os.kill(held.holder.pid, number)
+        held.holder.wait(timeout=30)
+        condition_within(lambda: session_is_gone(held.session), 30, "the end of every process in the suite's session")
+        self.assertTrue(turn_is_free(held.lock))
+
+    def test_a_killed_holder_ends_its_suite(self):
+        started, release = signal_files(self)
+        held = self.held_suite("echo $$ > {}; cat {} > /dev/null".format(shlex.quote(started), shlex.quote(release)), started)
+        self.assert_ended_by(held, signal.SIGKILL)
+
+    def test_a_killed_holder_ends_a_suite_that_leaves_its_process_group(self):
+        started, release = signal_files(self)
+        held = self.held_suite(python_step(LEAVER, started, release), started)
+        self.assertNotEqual(os.getpgid(held.member), held.session)
+        self.assert_ended_by(held, signal.SIGKILL)
+
+    def test_a_killed_holder_ends_a_suite_whose_member_forks_as_the_holder_dies(self):
+        started, release = signal_files(self)
+        home = scratch.make_home(self)
+        held = self.held_suite(python_step(FORKER, started, release, os.path.join(home, ".mitosis", "test-run.lock")), started, home)
+        self.assertNotEqual(os.getpgid(held.member), held.session)
+        self.assert_ended_by(held, signal.SIGKILL)
+
+    def test_a_terminated_holder_ends_an_orphan_its_suite_left(self):
+        started, release = signal_files(self)
+        held = self.held_suite(python_step(ORPHANER, started, release), started)
+        self.assertNotEqual(os.getpgid(held.member), held.session)
+        self.assert_ended_by(held, signal.SIGTERM)
+
+    def test_a_daemon_left_by_setup_does_not_keep_the_turn(self):
+        outside = scratch.temporary_folder(self, "lh-daemon-")
+        release, recorded = os.path.join(outside, "release"), os.path.join(outside, "daemon.pid")
+        os.mkfifo(release)
+        profile = scratch.sample_profile(
+            setup={"command": "python3 daemon.py {} {}".format(shlex.quote(release), shlex.quote(recorded))},
+            suite={"command": "true", "junit": None},
+        )
+        work = project_with(self, {"daemon.py": DAEMON}, profile)
+        home = scratch.make_home(self)
+        self.addCleanup(killed_if_recorded, recorded)
+
+        self.assertEqual(suite_in(self, work, home)["result"], "passed")
+
+        daemon = condition_within(lambda: pid_in(recorded), 30, "the daemon's process id")
+        self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
+        os.kill(daemon, 0)
+        with open(release, "w", encoding="utf-8"):
+            pass
+
+    def test_a_service_setup_leaves_in_its_own_group_reaches_the_suite(self):
+        outside = scratch.temporary_folder(self, "lh-service-")
+        release, recorded = os.path.join(outside, "release"), os.path.join(outside, "service.pid")
+        os.mkfifo(release)
+        profile = scratch.sample_profile(
+            setup={"command": python_step(GROUP_SERVICE, recorded, release)},
+            suite={"command": 'kill -0 "$(cat {})"'.format(shlex.quote(recorded)), "junit": None},
+        )
+        self.addCleanup(killed_if_recorded, recorded)
+
+        result = suite_in(self, project_with(self, {}, profile), scratch.make_home(self))
+
+        self.assertEqual(result["result"], "passed", result)
+
+    def test_no_suite_writes_a_skipped_result_and_runs_nothing(self):
+        counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
+        profile = scratch.sample_profile(suite={"command": counting_suite(counter), "junit": None})
+        work = project_with(self, {}, profile)
+        results = results_folder(self)
+        arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results, "--no-suite"]
+        with mock.patch.dict(os.environ, {"HOME": scratch.make_home(self)}):
+            code, _, stderr = suite.run(arguments)
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(
+            json.loads(read(results, "suite.json")),
+            {
+                "result": "skipped",
+                "reason": "the caller runs the project's suite (--no-suite); lighthouse drove the product only",
+                "failures": [],
+                "pre_existing": [],
+                "flaky": [],
+                "core": None,
+                "feature": None,
+            },
+        )
+        self.assertEqual((runs_of(counter, "core"), runs_of(counter, "feature")), (0, 0))
+        self.assertTrue(os.path.isfile(os.path.join(results, "commits.json")))
+
+    def test_no_suite_prepares_the_feature_worktree(self):
+        counter = os.path.join(scratch.temporary_folder(self, "lh-counter-"), "runs")
+        profile = scratch.sample_profile(
+            setup={"command": "touch prepared.flag"},
+            build={"command": "test -f prepared.flag && touch built.flag"},
+            suite={"command": counting_suite(counter), "junit": None},
+        )
+        results = results_folder(self)
+        code, stdout, stderr = lighthouse(self, "suite", project_with(self, {}, profile), results, "--no-suite")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(json.loads(stdout)["result"], "skipped")
+        self.assertTrue(os.path.isfile(os.path.join(results, "feature", "built.flag")))
+        self.assertFalse(os.path.exists(os.path.join(results, "core", "prepared.flag")))
+        self.assertEqual((runs_of(counter, "core"), runs_of(counter, "feature")), (0, 0))
+
+    def test_no_suite_records_a_failed_prepare_as_feature_not_built(self):
+        profile = scratch.sample_profile(setup={"command": "exit 3"}, suite={"command": "true", "junit": None})
+        results = results_folder(self)
+        code, stdout, stderr = lighthouse(self, "suite", project_with(self, {}, profile), results, "--no-suite")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(
+            json.loads(read(results, "suite.json")),
+            {
+                "result": "blocked",
+                "reason": "FEATURE did not build: setup exited 3",
+                "failures": [],
+                "pre_existing": [],
+                "flaky": [],
+                "core": None,
+                "feature": None,
+            },
+        )
+        self.assertEqual(json.loads(stdout), json.loads(read(results, "suite.json")))
+
     def test_counts_a_new_failure(self):
         work = junit_project(
             self,
