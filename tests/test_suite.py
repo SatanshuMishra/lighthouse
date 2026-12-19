@@ -324,6 +324,12 @@ def ended_members(session):
         process_tree.send(pid, signal.SIGKILL)
 
 
+def killed_if_recorded(path):
+    pid = pid_in(path)
+    if pid is not None:
+        process_tree.send(pid, signal.SIGKILL)
+
+
 def signal_files(test):
     outside = scratch.temporary_folder(test, "lh-turn-")
     started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
