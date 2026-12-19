@@ -301,10 +301,17 @@ def turn_is_free(lock):
     return True
 
 
-def group_is_gone(group):
-    listing = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], capture_output=True, text=True, check=True).stdout
+def in_session(pid, session):
+    try:
+        return os.getsid(pid) == session
+    except OSError:
+        return False
+
+
+def session_is_gone(session):
+    listing = subprocess.run(["ps", "-A", "-o", "pid=,stat="], capture_output=True, text=True, check=True).stdout
     rows = [line.split() for line in listing.splitlines() if line.strip()]
-    return not [row for row in rows if row[0] == str(group) and not row[1].startswith("Z")]
+    return not [row for row in rows if not row[1].startswith("Z") and in_session(int(row[0]), session)]
 
 
 def killed_if_recorded(path):
@@ -353,7 +360,33 @@ class SuiteTest(unittest.TestCase):
         self.addCleanup(process_tree.send_group, session, signal.SIGKILL)
         os.kill(holder.pid, signal.SIGKILL)
         holder.wait(timeout=30)
-        condition_within(lambda: group_is_gone(session), 30, "the end of every process in the suite's session")
+        condition_within(lambda: session_is_gone(session), 30, "the end of every process in the suite's session")
+        self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
+
+    def test_a_killed_holder_ends_a_suite_that_leaves_its_process_group(self):
+        outside = scratch.temporary_folder(self, "lh-turn-")
+        started, release = os.path.join(outside, "started"), os.path.join(outside, "release")
+        os.mkfifo(release)
+        leaver = "import os, sys; os.setpgid(0, 0); open(sys.argv[1], 'w').write(str(os.getpid())); open(sys.argv[2]).read()"
+        command = "python3 -c {} {} {}".format(shlex.quote(leaver), shlex.quote(started), shlex.quote(release))
+        work = project_with(self, {}, scratch.sample_profile(suite={"command": command, "junit": None}))
+        home = scratch.make_home(self)
+        arguments = ["suite", "--repo", work, "--core", "main", "--feature", "feat/x", "--results", results_folder(self)]
+        holder = subprocess.Popen(
+            [sys.executable, scratch.LIGHTHOUSE, *arguments],
+            env=scratch.environment(home),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(ended_shell, holder)
+        suite_pid = condition_within(lambda: pid_in(started), 60, "the FEATURE suite's process id")
+        self.addCleanup(killed_if_recorded, started)
+        session = os.getsid(suite_pid)
+        self.assertNotEqual(os.getpgid(suite_pid), session)
+        os.kill(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=30)
+        condition_within(lambda: session_is_gone(session), 30, "the end of every process in the suite's session")
         self.assertTrue(turn_is_free(os.path.join(home, ".mitosis", "test-run.lock")))
 
     def test_a_daemon_left_by_setup_does_not_keep_the_turn(self):
