@@ -469,7 +469,7 @@ class SkillsTest(unittest.TestCase):
         self.assertIn("Never ask anything", text)
         self.assertIn("Never narrow scope to save time", text)
         self.assertIn(
-            "An environment problem you cannot fix, such as a throttled VM or a sleeping host, leaves its paths unproven with that reason",
+            "an environment problem left nothing of the product to observe, on a fresh instance either, such as a host that sleeps; a build that hangs or never shows its window is failed. The environment case records no unproven key, and its check's why names what stopped it",
             text,
         )
 
@@ -504,6 +504,67 @@ class SkillsTest(unittest.TestCase):
         self.assertIn("A new-behaviour path whose intent names something seen on screen uses drive", text)
         self.assertIn("Write its why naming the assertion or observation that shows the outcome", text)
         self.assertIn('"check": {"kind": "suite" or "direct" or "drive", "why": "...", "tests": ["..."]}', text)
+
+    def test_test_skill_settles_needs_before_any_driver(self):
+        text = scratch.skill_text("test")
+        planning = section(text, "5. Plan the paths.", "6. Build and start")
+        building = section(text, "6. Build and start", "7. Prove each path by its check")
+        proving = section(text, "7. Prove each path by its check", "8. Run lighthouse spend")
+        recording = section(text, "9. Write the findings", "10. When the verdict is green")
+        driver = driver_text()
+        stated = {
+            "planning": (
+                planning,
+                [
+                    "Settle what each path's check needs before any driver is dispatched",
+                    "its surface's available in the profile and its reach in plan.json",
+                    "the sign-in, credential, device or platform it needs",
+                    "no action the profile's off_limits lists",
+                    "A path missing one of these gets status unproven, no driver, no direct call and no drive mark naming it",
+                    "The cause is owner when only the owner can supply what is missing",
+                    "It is profile when a profile entry is wrong",
+                    "a credential or credentials file the check reports missing or missing-file",
+                    "a recorded sign_in that fails or leaves no session",
+                    "When it is unclear which of the two it is, it is profile",
+                    "When part of a path is reachable, plan that part as its own path",
+                ],
+            ),
+            "building": (
+                building,
+                [
+                    "Right after a build is ready, and before step 7, run each distinct sign_in its paths need once on that build",
+                    "settle those paths by the result",
+                    "A sign_in that fails on FEATURE is run once on core's build as well",
+                    "when the sign-in is new in the change so core has nothing to compare, or when the product itself errors or crashes during it, such as a server error or a process that dies, the failure is a wrong result and not a need",
+                ],
+            ),
+            "proving": (
+                proving,
+                [
+                    "A new-behaviour path runs on FEATURE and is judged against the intent. Its core is null.",
+                    "Retry each failure once on FEATURE",
+                    "When the cause of a failure looks to be outside the product",
+                    "run that one retry on a fresh instance",
+                    "A failure that fails again stays failed whatever the suspected cause, and its check's why names the suspected cause for the reader",
+                    "A crash or a wrong result is failed, never unproven",
+                ],
+            ),
+            "recording": (
+                recording,
+                [
+                    '"unproven": {"cause": "owner" or "profile", "needs": "..."}',
+                    "Only an unproven path holds unproven; leave the key out of every other path",
+                ],
+            ),
+            "driver": (driver, ["Report a crash or a wrong result as what you observed, never as unreached"]),
+        }
+
+        for place, (words, sentences) in stated.items():
+            for sentence in sentences:
+                with self.subTest(place=place, sentence=sentence):
+                    self.assertIn(sentence, words)
+        self.assertNotIn("A path is unproven, with its reason, when its surface is unavailable", text)
+        self.assertNotIn("An environment problem you cannot fix", text)
 
     def test_test_skill_keeps_neighbours_and_trials(self):
         text = scratch.skill_text("test")
@@ -569,6 +630,7 @@ class SkillsTest(unittest.TestCase):
             "change": change.parser(),
             "suite": suite.parser("suite"),
             "with-credentials": credentials.with_credentials_parser(),
+            "credentials check": credentials.credentials_parser(),
             "spend": spend.parser(),
             "findings": findings.parser(),
             "verdict": verdict.parser(),
@@ -598,6 +660,7 @@ class SkillsTest(unittest.TestCase):
             "findings": ["written", "error", "schema", "errors"],
             "retest": ["full", "changed", "retest", "carried"],
             "profile check": ["problems", "upgrades"],
+            "credentials check": ["file", "ok", "problems"],
             "profile publish": ["committed"],
             "spend": ["tokens", "minutes", "dollars"],
         }

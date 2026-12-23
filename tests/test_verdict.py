@@ -565,6 +565,95 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(line["verdict"], "unproven")
         self.assertEqual(line["unproven"], ["camera captures a photo"])
 
+    def assert_unproven_entries(self, results, line, expected):
+        with open(os.path.join(results, "unproven.json"), encoding="utf-8") as handle:
+            entries = json.load(handle)
+        self.assertEqual(entries, expected)
+        self.assertEqual([entry["name"] for entry in entries], line["unproven"])
+
+    def test_each_unproven_name_states_its_cause_and_need(self):
+        account = {"cause": "owner", "needs": "a signed-in staff account"}
+        phone = {"cause": "owner", "needs": "a phone with a camera"}
+        sign_in = {"cause": "profile", "needs": "a sign_in command that signs in"}
+        unproven = {"status": "unproven", "evidence": []}
+        paths = [
+            {**checked_path(DIRECT_CHECK, name="staff export"), **unproven, "unproven": sign_in},
+            {**checked_path(DIRECT_CHECK, "neighbour", "staff list"), **unproven, "surface": "web", "unproven": account},
+            {**checked_path(DIRECT_CHECK, "neighbour", "photo list"), **unproven, "surface": "web", "unproven": phone},
+        ]
+        results = results_folder(self)
+        write_json(results, "plan.json", {"checks": [], "neighbours": ["web"], "reach": {"cli": False}})
+
+        code, stdout, stderr, _ = verdict_in(self, results, check_findings(paths))
+
+        self.assertEqual(code, 0, stderr)
+        line, report = verdict_line(self, stdout, results)
+        self.assert_unproven_entries(
+            results,
+            line,
+            [
+                {"name": "staff export", "reason": "surface cli did not answer its reach command this run", **sign_in},
+                {"name": "staff list", "reason": DIRECT_CHECK["why"], **account},
+                {"name": "photo list", "reason": DIRECT_CHECK["why"], **phone},
+                {
+                    "name": "neighbour web",
+                    "reason": "no neighbour path on it was proven",
+                    "cause": "owner",
+                    "needs": "a signed-in staff account; a phone with a camera",
+                },
+            ],
+        )
+        section = report.split("## Unproven\n", 1)[1].split("\n## ", 1)[0]
+        for need in (sign_in, account, phone):
+            self.assertIn("needs from the {cause}: {needs}".format(**need), section)
+
+    def test_an_unproven_name_with_no_stated_cause_has_a_null_cause(self):
+        account = {"cause": "owner", "needs": "a signed-in staff account"}
+        sign_in = {"cause": "profile", "needs": "a sign_in command that signs in"}
+        unproven = {"status": "unproven", "evidence": []}
+        paths = [
+            {**checked_path(DIRECT_CHECK, name="export unstated"), **unproven},
+            {**checked_path(DIRECT_CHECK, name="export unevidenced"), "evidence": [], "unproven": account},
+            {**checked_path(DIRECT_CHECK, "neighbour", "web staff"), **unproven, "surface": "web", "unproven": account},
+            {**checked_path(DIRECT_CHECK, "neighbour", "web guest"), **unproven, "surface": "web", "unproven": sign_in},
+            {**checked_path(DIRECT_CHECK, "neighbour", "api staff"), **unproven, "surface": "api", "unproven": account},
+            {**checked_path(DIRECT_CHECK, "neighbour", "api guest"), **unproven, "surface": "api"},
+        ]
+        suite = {**check_findings([])["suite"], "result": "unproven", "reason": "no report"}
+        results = results_folder(self)
+        plan = {"checks": [{"id": "C1.1", "kind": "exact", "trials": 1}], "neighbours": ["web", "api", "docs"], "reach": {}}
+        write_json(results, "plan.json", plan)
+
+        code, stdout, stderr, _ = verdict_in(self, results, check_findings(paths, suite), RETEST_PLAN)
+
+        self.assertEqual(code, 0, stderr)
+        line, _ = verdict_line(self, stdout, results)
+        unstated = {"cause": None, "needs": None}
+        why = DIRECT_CHECK["why"]
+        no_neighbour = "no neighbour path on it was proven"
+        self.assert_unproven_entries(
+            results,
+            line,
+            [
+                {"name": "C1.1", "reason": "runs 0 of 1 required (0 pass, 0 fail, 0 could-not-run)", **unstated},
+                {"name": "export unstated", "reason": why, **unstated},
+                {"name": "export unevidenced", "reason": "no evidence", **unstated},
+                {"name": "web staff", "reason": why, **account},
+                {"name": "web guest", "reason": why, **sign_in},
+                {"name": "api staff", "reason": why, **account},
+                {"name": "api guest", "reason": why, **unstated},
+                {"name": "neighbour web", "reason": no_neighbour, **unstated},
+                {"name": "neighbour api", "reason": no_neighbour, **unstated},
+                {"name": "neighbour docs", "reason": no_neighbour, **unstated},
+                {"name": "suite: no report", "reason": "no report", **unstated},
+                {
+                    "name": "import reads the csv back",
+                    "reason": "planned for retest but not driven again",
+                    **unstated,
+                },
+            ],
+        )
+
     def test_an_unproven_suite_makes_the_verdict_unproven_and_is_listed(self):
         reason = "the suite failed on core and on FEATURE and writes no JUnit report"
         findings = {

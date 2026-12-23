@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- `lighthouse verdict` writes `unproven.json` beside the verdict: one entry per unproven name with its reason, its cause (`owner`, `profile` or none stated) and what would prove it. A path in the findings may carry an optional `unproven` object with `cause` and `needs`. The verdict line, its classes and every exit code are unchanged.
+- The test skill settles each path's needs before any driver is dispatched and runs each distinct sign-in once when the build is ready. A path that lacks something only the owner can supply gets no driver and cause `owner`; a wrong profile entry, a mistyped credential name included, is cause `profile`.
+- A crash or a wrong result is `failed`, never unproven, whatever cause is suspected; a failure whose cause looks to be the test machine is retried on a fresh instance and stays `failed` when it fails again.
+
 ## 0.12.0
 
 - `lighthouse launch` takes `--no-suite`, which skips the project's suite on core and FEATURE and records it as skipped at the caller's request, never as unproven. `lighthouse suite --no-suite` still sets up and builds the FEATURE worktree, so execute runs in a prepared tree. `lighthouse launch --help` prints launch's usage, naming every flag, on stdout with exit 0 and starts nothing, so a caller can tell whether this lighthouse takes `--no-suite`.

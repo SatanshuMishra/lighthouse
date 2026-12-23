@@ -209,6 +209,9 @@
         },
         "check": {
           "$ref": "#/$defs/check"
+        },
+        "unproven": {
+          "$ref": "#/$defs/unproven"
         }
       }
     },
@@ -235,6 +238,28 @@
             "null"
           ],
           "minimum": 0
+        }
+      }
+    },
+    "unproven": {
+      "description": "Why an unproven path could not be proven: owner when only the owner can supply what it needs, profile when a profile entry is wrong and a run can repair it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cause",
+        "needs"
+      ],
+      "properties": {
+        "cause": {
+          "enum": [
+            "owner",
+            "profile"
+          ]
+        },
+        "needs": {
+          "description": "One line naming what would prove the path.",
+          "type": "string",
+          "pattern": "^[^\\n\\r]*\\S[^\\n\\r]*$"
         }
       }
     },

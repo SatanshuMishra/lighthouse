@@ -9,6 +9,7 @@ CHECKS = "checks.jsonl"
 PLAN = "plan.json"
 RECORD = "record.json"
 CLAIM = "claim.json"
+UNPROVEN_FILE = "unproven.json"
 SPEC_SUFFIX = ".md"
 RECORD_SUFFIX = ".record.json"
 
