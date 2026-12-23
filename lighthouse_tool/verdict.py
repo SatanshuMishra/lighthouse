@@ -5,7 +5,7 @@ import urllib.parse
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from lighthouse_tool import handoff, record_lines
 from lighthouse_tool.repo import Parser, Refusal
-from lighthouse_tool.results import CHECKS, PLAN, RECORD
+from lighthouse_tool.results import CHECKS, PLAN, RECORD, UNPROVEN_FILE
 
 FINDINGS = "findings.json"
 RETEST = "retest.json"
@@ -49,6 +49,9 @@ UNPROVEN = "unproven"
 VERDICTS = ("green", "failures", "blocked", "unproven")
 BLOCKED_PART = "{} is blocked: {}"
 NO_REASON = "no reason given"
+NOT_PLANNED = "not in {}, so lighthouse execute did not run it".format(PLAN)
+NO_NEIGHBOUR_PROVEN = "no neighbour path on it was proven"
+NOT_DRIVEN_AGAIN = "planned for retest but not driven again"
 
 JudgedPath = Tuple[Dict[str, Any], str, Optional[str]]
 
@@ -138,6 +141,7 @@ def run(argv: List[str]) -> Tuple[int, Optional[str], Optional[str]]:
         results = os.path.realpath(options.results)
         judgement = judged_run(results)
         line = checked_line("{} with the verdict line".format(VERDICT), verdict_line(judgement))
+        write_text(os.path.join(results, UNPROVEN_FILE), json.dumps(unproven_entries(judgement), indent=2) + "\n")
         write_text(os.path.join(results, VERDICT), json.dumps(line) + "\n")
         write_text(os.path.join(results, REPORT), report(judgement, line))
     except Malformed as malformed:
@@ -631,9 +635,17 @@ def suite_ids(suite: Dict[str, Any], key: str) -> List[str]:
     return ["suite: {}".format(entry) for entry in suite[key]]
 
 
-def unproven_neighbours(judgement: Judgement) -> List[str]:
+def unproven_neighbour_surfaces(judgement: Judgement) -> List[str]:
     proven = {path["surface"] for path, outcome, _ in judgement.paths if path["kind"] == "neighbour" and outcome != UNPROVEN}
-    return ["neighbour {}".format(surface) for surface in judgement.neighbours if surface not in proven]
+    return [surface for surface in judgement.neighbours if surface not in proven]
+
+
+def neighbour_name(surface: str) -> str:
+    return "neighbour {}".format(surface)
+
+
+def unproven_neighbours(judgement: Judgement) -> List[str]:
+    return [neighbour_name(surface) for surface in unproven_neighbour_surfaces(judgement)]
 
 
 def blocked_reasons(judgement: Judgement) -> List[str]:
@@ -645,11 +657,15 @@ def blocked_reasons(judgement: Judgement) -> List[str]:
     ]
 
 
-def unproven_suite(judgement: Judgement) -> List[str]:
+def unproven_suite_reasons(judgement: Judgement) -> List[str]:
     suite = judgement.suite.summary
     if suite["result"] != UNPROVEN:
         return []
-    return ["suite: {}".format(" ".join((suite["reason"] or "").split()) or NO_REASON)]
+    return [" ".join((suite["reason"] or "").split()) or NO_REASON]
+
+
+def unproven_suite(judgement: Judgement) -> List[str]:
+    return ["suite: {}".format(reason) for reason in unproven_suite_reasons(judgement)]
 
 
 def verdict_of(judgement: Judgement) -> str:
@@ -673,15 +689,65 @@ def verdict_of(judgement: Judgement) -> str:
     return "green"
 
 
-def unproven_names(judgement: Judgement) -> List[str]:
-    listed = (
-        checks_classified(judgement.checks, UNPROVEN)
-        + named(judgement.paths, UNPROVEN)
-        + unproven_neighbours(judgement)
-        + ([] if judgement.suite.problem is None else ["suite: {}".format(judgement.suite.problem)])
-        + unproven_suite(judgement)
+def stated_need(path: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    return path.get("unproven") if path["status"] == UNPROVEN else None
+
+
+def shared_need(stated: List[Optional[Dict[str, str]]]) -> Optional[Dict[str, str]]:
+    given = [need for need in stated if need is not None]
+    causes = unique([need["cause"] for need in given])
+    if len(given) != len(stated) or len(causes) != 1:
+        return None
+    return {"cause": causes[0], "needs": "; ".join(unique([need["needs"] for need in given]))}
+
+
+def neighbour_need(surface: str, paths: Tuple[JudgedPath, ...]) -> Optional[Dict[str, str]]:
+    return shared_need(
+        [
+            stated_need(path)
+            for path, outcome, _ in paths
+            if path["kind"] == "neighbour" and path["surface"] == surface and outcome == UNPROVEN
+        ]
     )
-    return listed + [name for name in judgement.skipped if name not in listed]
+
+
+def unproven_entry(name: str, reason: str, need: Optional[Dict[str, str]] = None) -> Dict[str, Optional[str]]:
+    return {
+        "name": name,
+        "reason": reason,
+        "cause": None if need is None else need["cause"],
+        "needs": None if need is None else need["needs"],
+    }
+
+
+def check_reason(check: JudgedCheck) -> str:
+    return runs_text(check) if check.planned else NOT_PLANNED
+
+
+def path_reason(path: Dict[str, Any], problem: Optional[str]) -> str:
+    return problem or path.get("check", {}).get("why") or NO_REASON
+
+
+def unproven_entries(judgement: Judgement) -> List[Dict[str, Optional[str]]]:
+    suite_problem = [] if judgement.suite.problem is None else [judgement.suite.problem]
+    listed = (
+        [unproven_entry(check.check_id, check_reason(check)) for check in judgement.checks if check.outcome == UNPROVEN]
+        + [
+            unproven_entry(path["name"], path_reason(path, problem), stated_need(path))
+            for path, outcome, problem in judgement.paths
+            if outcome == UNPROVEN
+        ]
+        + [
+            unproven_entry(neighbour_name(surface), NO_NEIGHBOUR_PROVEN, neighbour_need(surface, judgement.paths))
+            for surface in unproven_neighbour_surfaces(judgement)
+        ]
+        + [
+            unproven_entry("suite: {}".format(reason), reason)
+            for reason in suite_problem + unproven_suite_reasons(judgement)
+        ]
+    )
+    names = [entry["name"] for entry in listed]
+    return listed + [unproven_entry(name, NOT_DRIVEN_AGAIN) for name in judgement.skipped if name not in names]
 
 
 def verdict_line(judgement: Judgement) -> Dict[str, Any]:
@@ -693,7 +759,7 @@ def verdict_line(judgement: Judgement) -> Dict[str, Any]:
         "failures": suite_ids(suite, "failures")
         + checks_classified(judgement.checks, CONFIRMED_FAILURE)
         + named(judgement.paths, CONFIRMED_FAILURE),
-        "unproven": unproven_names(judgement),
+        "unproven": [entry["name"] for entry in unproven_entries(judgement)],
         "flaky": suite_ids(suite, "flaky") + checks_classified(judgement.checks, FLAKY) + named(judgement.paths, FLAKY),
         "tokens": spend["tokens"],
         "minutes": spend["minutes"],
@@ -721,11 +787,12 @@ def evidence_link(item: str) -> str:
 
 def path_line(path: Dict[str, Any], outcome: str, problem: Optional[str]) -> str:
     evidence = ", ".join(evidence_link(item) for item in path["evidence"]) if path["evidence"] else "none"
-    return "{} ({}): {}{}; status {}, retry {}, core {}{}; {}; expected: {}; evidence: {}".format(
+    return "{} ({}): {}{}{}; status {}, retry {}, core {}{}; {}; expected: {}; evidence: {}".format(
         path["name"],
         path["surface"],
         outcome,
         " ({})".format(problem) if problem else "",
+        need_text(stated_need(path)),
         path["status"],
         path["retry"] or "none",
         path["core"] or "none",
@@ -734,6 +801,10 @@ def path_line(path: Dict[str, Any], outcome: str, problem: Optional[str]) -> str
         path["expected"],
         evidence,
     )
+
+
+def need_text(need: Optional[Dict[str, str]]) -> str:
+    return "" if need is None else "; needs from the {}: {}".format(need["cause"], need["needs"])
 
 
 def check_text(check: Any) -> str:
@@ -753,20 +824,21 @@ def trials_text(trials: Optional[Dict[str, Any]]) -> str:
     )
 
 
-def judged_check_line(check: JudgedCheck) -> str:
-    evidence = ", ".join(check.evidence) if check.evidence else "none"
-    unplanned = "" if check.planned else " (not in {}, so lighthouse execute did not run it)".format(PLAN)
-    return "{} ({}): {}{}; runs {} of {} required ({} pass, {} fail, {} could-not-run); evidence: {}".format(
-        check.check_id,
-        check.kind,
-        check.outcome,
-        unplanned,
+def runs_text(check: JudgedCheck) -> str:
+    return "runs {} of {} required ({} pass, {} fail, {} could-not-run)".format(
         len(check.statuses),
         check.required,
         check.statuses.count(RESULT_PASS),
         check.statuses.count(RESULT_FAIL),
         check.statuses.count(RESULT_COULD_NOT_RUN),
-        evidence,
+    )
+
+
+def judged_check_line(check: JudgedCheck) -> str:
+    evidence = ", ".join(check.evidence) if check.evidence else "none"
+    unplanned = "" if check.planned else " ({})".format(NOT_PLANNED)
+    return "{} ({}): {}{}; {}; evidence: {}".format(
+        check.check_id, check.kind, check.outcome, unplanned, runs_text(check), evidence
     )
 
 
@@ -791,7 +863,7 @@ def checks_of(checks: Tuple[JudgedCheck, ...], classification: str) -> List[str]
 
 
 def skipped_lines(skipped: Tuple[str, ...]) -> List[str]:
-    return ["{}: planned for retest but not driven again".format(name) for name in skipped]
+    return ["{}: {}".format(name, NOT_DRIVEN_AGAIN) for name in skipped]
 
 
 def section(title: str, lines: List[str]) -> List[str]:
@@ -823,7 +895,7 @@ def report(judgement: Judgement, line: Dict[str, Any]) -> str:
     suite = judgement.suite.summary
     paths = judgement.paths
     spend = judgement.findings["spend"]
-    neighbour_gaps = ["{}: no neighbour path on it was proven".format(entry) for entry in unproven_neighbours(judgement)]
+    neighbour_gaps = ["{}: {}".format(entry, NO_NEIGHBOUR_PROVEN) for entry in unproven_neighbours(judgement)]
     suite_gap = [] if judgement.suite.problem is None else ["suite: {}".format(judgement.suite.problem)]
     verdict_lines = ["Verdict: {}".format(line["verdict"]), "", "Failures:"] + bullets(line["failures"])
     lines = (
