@@ -518,9 +518,7 @@ def classify(path: Dict[str, Any], unreached: Dict[str, str], results: str) -> T
 def classify_new(path: Dict[str, Any]) -> str:
     trials = path["trials"]
     if trials is not None:
-        if trials["feature_passed"] == trials["count"]:
-            return PASSED
-        return CONFIRMED_FAILURE if trials["feature_passed"] == 0 else FLAKY
+        return PASSED if trials["feature_passed"] == trials["count"] else CONFIRMED_FAILURE
     if path["status"] == "passed":
         return PASSED
     return FLAKY if path["retry"] == "passed" else CONFIRMED_FAILURE

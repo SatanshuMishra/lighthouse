@@ -39,10 +39,10 @@ The computed outcome of one run: green, failures, blocked or unproven.
 Not reached, so neither passed nor failed; never counted as passed.
 
 **Flaky**:
-Failed once and passed on retry, or passed some but not every trial.
+Failed once and passed on retry, or, for a neighbour or an acceptance-line check, passed some but not every trial. A new-behaviour path that passes some but not every trial is a failure.
 
 **Flaky failure**:
-A flaky acceptance-line check or flaky new-behaviour path; like a flaky suite test or neighbour, it is listed under the verdict line's flaky and never makes the verdict failures.
+A flaky acceptance-line check, or a new-behaviour path that failed once and passed on retry; like a flaky suite test or neighbour, it is listed under the verdict line's flaky and never makes the verdict failures.
 _Avoid_: flaky path, when the suite and neighbours are meant too
 
 **Results folder**:

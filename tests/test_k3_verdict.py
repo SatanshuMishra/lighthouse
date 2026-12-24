@@ -215,13 +215,22 @@ class K3VerdictTest(unittest.TestCase):
         self.assertEqual(line["verdict"], "green", line)
         self.assertIn("C1.1", line["flaky"], line)
 
-    def test_new_path_passing_two_of_three_trials_is_green_and_named_flaky(self):
+    def test_new_path_passing_two_of_three_trials_is_a_failure(self):
         trials = {"count": 3, "feature_passed": 2, "core_passed": None}
         results = results_folder(self, paths=[new_path(status="failed", retry=None, trials=trials)])
         write_evidence(results, PATH_EVIDENCE, "two of three trials passed\n")
         line = run_verdict(self, results)
+        self.assertEqual(line["verdict"], "failures", line)
+        self.assertIn(PATH_NAME, line["failures"], line)
+        self.assertNotIn(PATH_NAME, line["flaky"], line)
+
+    def test_new_path_passing_every_trial_is_green(self):
+        trials = {"count": 3, "feature_passed": 3, "core_passed": None}
+        results = results_folder(self, paths=[new_path(status="passed", retry=None, trials=trials)])
+        write_evidence(results, PATH_EVIDENCE, "three of three trials passed\n")
+        line = run_verdict(self, results)
         self.assertEqual(line["verdict"], "green", line)
-        self.assertIn(PATH_NAME, line["flaky"], line)
+        self.assertEqual((line["failures"], line["flaky"]), ([], []), line)
 
     def test_suite_failures_come_from_suite_json(self):
         failing_test = "tests.test_a.A.test_one"

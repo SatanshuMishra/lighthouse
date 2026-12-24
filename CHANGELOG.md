@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- A new-behaviour path run as trials passes only when every trial on FEATURE passed; one that passes some and not all is now a failure, named in the verdict line's failures, where it was flaky and left the verdict green (owner ruling 2026-12-23, ADR-0022). A path without trials that failed once and passed on retry, a neighbour and an acceptance-line check keep their flaky class.
+
 ## 0.13.0
 
 - `lighthouse verdict` writes `unproven.json` beside the verdict: one entry per unproven name with its reason, its cause (`owner`, `profile` or none stated) and what would prove it. A path in the findings may carry an optional `unproven` object with `cause` and `needs`. The verdict line, its classes and every exit code are unchanged.
