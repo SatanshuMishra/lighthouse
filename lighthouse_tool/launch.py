@@ -16,7 +16,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 from lighthouse_tool import child_reply, metrics_writer, noninteractive, process_tree
 from lighthouse_tool import results as run_files, run_record, suite, verdict
 from lighthouse_tool.records import is_number, write_atomically
-from lighthouse_tool.repo import Parser, Refusal, require_root, toplevel
+from lighthouse_tool.repo import Parser, Refusal, read_json_or_refuse, require_root, toplevel
 
 Outcome = Tuple[int, Optional[str], Optional[str]]
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -28,7 +28,8 @@ CAFFEINATE = "caffeinate"
 SYSTEMD_INHIBIT = "systemd-inhibit"
 NO_KEEP_AWAKE = "none"
 DARWIN_PROCESS_SELECTOR = 4
-PATH_FLAGS = ("repo", "results", "previous", "spec", "record")
+PATH_FLAGS = ("repo", "results", "previous", "spec", "record", "routes")
+ROUTE_TEXTS = ("name", "reach", "expected")
 CHILD_STORE = "plugin-metrics"
 LONGEST_BASH_TIMEOUT = "BASH_MAX_TIMEOUT_MS"
 DEFAULT_BASH_TIMEOUT = "BASH_DEFAULT_TIMEOUT_MS"
@@ -78,13 +79,14 @@ def parser() -> Parser:
     arguments.add_argument("--previous")
     arguments.add_argument("--spec")
     arguments.add_argument("--record")
+    arguments.add_argument("--routes", metavar="FILE")
     arguments.add_argument("--parent")
     return with_switches(arguments)
 
 
 def located_parser() -> Parser:
     arguments = Parser(prog="lighthouse launch", add_help=False)
-    for flag in ("--repo", "--core", "--feature", "--results", "--previous", "--spec", "--record", "--parent"):
+    for flag in ("--repo", "--core", "--feature", "--results", "--previous", "--spec", "--record", "--routes", "--parent"):
         arguments.add_argument(flag)
     return with_switches(arguments)
 
@@ -167,6 +169,7 @@ def run(argv: List[str]) -> Outcome:
                 refuse_previous_as_results(located.options)
             options = parser().parse_args(argv[1:])
             refuse_final_beside_no_pr(options)
+            refuse_unusable_routes(options.routes)
             refuse_results_inside(require_root(options.repo), options.results)
             results = os.path.realpath(options.results)
             run_files.claim(results, run_id_of(recording, options))
@@ -244,6 +247,27 @@ def refuse_previous_as_results(options: argparse.Namespace) -> None:
 def refuse_final_beside_no_pr(options: argparse.Namespace) -> None:
     if options.final and options.no_pr:
         raise Refusal("--final opens the pull request whatever the verdict and --no-pr opens none; give one of them")
+
+
+def refuse_unusable_routes(path: Optional[str]) -> None:
+    if path is None:
+        return
+    routes = read_json_or_refuse(path)
+    if not isinstance(routes, list):
+        raise Refusal("the --routes file {} must hold a JSON list of routes".format(path))
+    for number, route in enumerate(routes, start=1):
+        absent = absent_route_texts(route)
+        if absent:
+            raise Refusal("route {} in the --routes file {} needs a non-empty string {}".format(number, path, " and ".join(absent)))
+    names = [route["name"] for route in routes]
+    repeated = next((name for name in names if names.count(name) > 1), None)
+    if repeated is not None:
+        raise Refusal("the --routes file {} names more than one route {}; give each its own name".format(path, json.dumps(repeated)))
+
+
+def absent_route_texts(route: Any) -> Tuple[str, ...]:
+    held = route if isinstance(route, dict) else {}
+    return tuple(key for key in ROUTE_TEXTS if not isinstance(held.get(key), str) or not held[key].strip())
 
 
 def refuse_results_inside(root: str, results: str) -> None:
@@ -367,6 +391,7 @@ def test_flags(options: argparse.Namespace) -> List[str]:
             ("previous", options.previous),
             ("spec", options.spec),
             ("record", options.record),
+            ("routes", options.routes),
         )
         if value is not None
     ]
