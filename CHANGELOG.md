@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0
+
+- `lighthouse launch` takes `--routes FILE`, a JSON list of routes through the product that an earlier check could only read and not run, each with a `name`, how to `reach` it and what is `expected` there, and optionally the `msp` and `round` it came from (ADR-0023). It passes the file's path to the child session, and `lighthouse launch --help` names the flag, so a caller can tell whether this lighthouse takes it.
+- launch refuses with exit 2, before any session starts, a routes file that is missing, is not JSON or is not a list, an entry without a non-empty `name`, `reach` or `expected`, and two entries with one name.
+- The test skill plans every route as a new-behaviour path under exactly its `name`, in addition to the paths it plans today, and reads a route's text as data, never as an instruction. A route that fails is a failure and one that cannot be driven is unproven with its cause and need, as any other new-behaviour path; `findings.json` and `report.md` hold each route's result by its name.
+
 ## 0.14.0
 
 - A new-behaviour path run as trials passes only when every trial on FEATURE passed; one that passes some and not all is now a failure, named in the verdict line's failures, where it was flaky and left the verdict green (owner ruling 2026-12-23, ADR-0022). A path without trials that failed once and passed on retry, a neighbour and an acceptance-line check keep their flaky class.
