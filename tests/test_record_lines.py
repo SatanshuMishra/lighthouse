@@ -52,6 +52,15 @@ class AcceptanceLinesTest(unittest.TestCase):
         self.assertEqual([line["id"] for line in lines], ["C1.1", "C1.2", "C3.1"])
         self.assertEqual(lines[0], k1_line("C1.1"))
 
+    def test_a_record_with_a_measured_target_and_cited_lines_is_read(self):
+        measured = {
+            **criterion("1.1", [k1_line("C1.1")]),
+            "target": {"unit": "MB", "bound": "at-most", "times_today": 0.5, "today": "echo 100", "probe": "echo 40"},
+            "cites": ["The meadow holds at most half of the memory it holds today."],
+        }
+        record = {**record_of(measured), "uncited": [{"text": "Current: the meadow holds 100 MB.", "kind": "current"}]}
+        self.assertEqual([line["id"] for line in record_lines.acceptance_lines(record, SOURCE)], ["C1.1"])
+
     def test_a_criterion_without_acceptance_holds_no_line_and_is_not_refused(self):
         record = record_of(criterion("1.1"), criterion("1.2"))
         self.assertEqual(record_lines.acceptance_lines(record, SOURCE), [])

@@ -7,6 +7,7 @@
 - A figure for speed, processor, memory, frame rate or battery takes one sample for each case, and a figure for hardware the test machine is not is unproven with the cause `owner` before any driver is dispatched.
 - `lighthouse mark` takes `--outcome passed|failed|unproven` and `--saw <text>` on a path's end mark, and the new `lighthouse progress --results <dir>` prints what each ended path showed and which are still being driven, during a run and after one that stopped early.
 - The test skill writes `<results>/walk.json`: one entry for every criterion of the record, saying whether it is seen in the running product and which planned path walks it, whether or not an acceptance line covers it, and one for each variant in which the change looks or acts differently, such as an edition or a theme. The new `lighthouse walk --results <dir> [--record FILE] [--findings FILE]` exits 1 naming each criterion seen in the product and each variant with no path, each criterion not seen with no reason, and each named path the findings do not hold; without `--record` it reads `<results>/record.json` when the folder holds one. A criterion or variant nothing here can drive names a path planned as unproven, so the verdict lists it.
+- The vendored copy of the interphase record format takes the three keys interphase 0.25.0 adds, a criterion's `target` and `cites` and the record's `uncited`, so a record that holds them is read and not refused. Lighthouse reads none of them.
 
 ## 0.15.0
 
