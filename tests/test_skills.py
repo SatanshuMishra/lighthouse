@@ -464,7 +464,12 @@ class SkillsTest(unittest.TestCase):
         for phrase in (
             "whether or not an acceptance line covers it",
             "write <results>/walk.json before any driver is dispatched",
-            "one entry for every criterion of the record under its number",
+            "one entry for every criterion of that record under its number",
+            "still names a path: plan that path as the rule on what a check needs says, unproven with its cause and needs",
+            "Only a criterion that is not seen has a null path",
+            "names a path planned as unproven with its cause",
+            "may name a carried path, which is not driven again",
+            "that retry begins from the path's own start with the product restarted or reset first",
             "the sitting visits each one once",
             "run lighthouse walk --results <results>",
             "run lighthouse walk --results <results> --findings <results>/findings.draft.json",
@@ -473,6 +478,7 @@ class SkillsTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, steps)
         self.assertNotIn("Plan new-behaviour paths only for what no acceptance line covers", steps)
+        self.assertNotIn("has a null path and says why", steps)
         self.assertIn("Every path you are given ends with its end mark", driver_text().replace("`", ""))
 
     def test_test_skill_dispatches_drivers_in_the_foreground(self):

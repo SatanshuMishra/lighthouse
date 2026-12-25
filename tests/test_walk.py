@@ -25,10 +25,10 @@ class WalkProblemsTest(unittest.TestCase):
     def test_a_walk_that_places_every_criterion_and_variant_has_no_problem(self):
         plan = {
             "criteria": [criterion("5.1"), criterion("5.2", seen=False, path=None, why="a library call with nothing on screen")],
-            "variants": [variant("Ana Edition"), variant("dark theme", path=None, why="the change draws nothing themed")],
+            "variants": [variant("Ana Edition"), variant("dark theme", path="words over snow")],
         }
 
-        self.assertEqual(walk.problems_of(plan, ("5.1", "5.2"), ("snow on the menu",)), ())
+        self.assertEqual(walk.problems_of(plan, ("5.1", "5.2"), ("snow on the menu", "words over snow")), ())
 
     def test_a_criterion_of_the_record_with_no_entry_is_a_problem(self):
         plan = {"criteria": [criterion("5.1")], "variants": []}
@@ -45,12 +45,15 @@ class WalkProblemsTest(unittest.TestCase):
 
         self.assertEqual(walk.problems_of(plan, ("5.1",), None), ("criterion 5.1 has more than one entry",))
 
-    def test_a_seen_criterion_with_neither_a_path_nor_a_reason_is_a_problem(self):
-        plan = {"criteria": [criterion("5.1", path=None), criterion("5.2", path=None, why="  ")], "variants": []}
+    def test_a_seen_criterion_names_a_path_even_when_only_the_owner_can_show_it(self):
+        plan = {
+            "criteria": [criterion("5.1", path=None), criterion("5.2", path="  "), criterion("5.3", path=None, why="needs the owner's own computer")],
+            "variants": [],
+        }
 
-        self.assertEqual(walk.problems_of(plan, None, None), (
-            "criterion 5.1 is seen in the product and names neither a path nor why none walks it",
-            "criterion 5.2 is seen in the product and names neither a path nor why none walks it",
+        self.assertEqual(walk.problems_of(plan, None, None), tuple(
+            "criterion {} is seen in the product and names no path: plan one, unproven with its cause when nothing here can walk it".format(number)
+            for number in ("5.1", "5.2", "5.3")
         ))
 
     def test_a_criterion_not_seen_in_the_product_says_why(self):
@@ -58,10 +61,22 @@ class WalkProblemsTest(unittest.TestCase):
 
         self.assertEqual(walk.problems_of(plan, None, None), ("criterion 5.1 is not seen in the product and does not say why",))
 
-    def test_a_variant_with_neither_a_path_nor_a_reason_is_a_problem(self):
-        plan = {"criteria": [], "variants": [variant("Ana Edition", path=None)]}
+    def test_a_variant_names_a_path_even_when_nothing_here_can_visit_it(self):
+        plan = {"criteria": [], "variants": [variant("Ana Edition", path=None), variant("Windows", path=None, why="no machine")]}
 
-        self.assertEqual(walk.problems_of(plan, None, None), ("variant Ana Edition names neither a path nor why none visits it",))
+        self.assertEqual(walk.problems_of(plan, None, None), tuple(
+            "variant {} names no path: plan one there, unproven with its cause when nothing here can visit it".format(name)
+            for name in ("Ana Edition", "Windows")
+        ))
+
+    def test_an_entry_that_leaves_out_its_empty_keys_is_read_as_empty(self):
+        plan = {"criteria": [{"number": "5.1", "seen": True}, {"number": "5.2", "seen": False}], "variants": [{"name": "Ana Edition"}]}
+
+        self.assertEqual(walk.problems_of(plan, None, None), (
+            "criterion 5.1 is seen in the product and names no path: plan one, unproven with its cause when nothing here can walk it",
+            "criterion 5.2 is not seen in the product and does not say why",
+            "variant Ana Edition names no path: plan one there, unproven with its cause when nothing here can visit it",
+        ))
 
     def test_a_path_the_findings_do_not_hold_is_a_problem(self):
         plan = {"criteria": [criterion("5.1", path="the hint shows once")], "variants": [variant("dark theme", path="words over snow")]}
@@ -94,18 +109,31 @@ class WalkVerbTest(unittest.TestCase):
 
     def test_the_verb_exits_1_naming_each_problem(self):
         results = scratch.temporary_folder(self, "lh-results-")
-        written(results, "walk.json", {"criteria": [criterion("5.1", path=None, why="needs the owner's own computer")], "variants": []})
-        record = written(results, "record.json", {"criteria": [{"number": "5.1"}, {"number": "5.2"}]})
+        written(results, "walk.json", {"criteria": [criterion("5.1"), {"number": "5.3", "seen": True}], "variants": []})
+        record = written(results, "record.json", {"criteria": [{"number": "5.1"}, {"number": "5.2"}, {"number": "5.3"}]})
 
         code, stdout, _ = self.lighthouse("walk", "--results", results, "--record", record)
 
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(stdout.strip().splitlines()[-1]), {
             "ok": False,
-            "problems": ["criterion 5.2 of the record has no entry"],
-            "walked": [],
-            "not_walked": ["5.1"],
+            "problems": [
+                "criterion 5.2 of the record has no entry",
+                "criterion 5.3 is seen in the product and names no path: plan one, unproven with its cause when nothing here can walk it",
+            ],
+            "walked": ["5.1"],
+            "not_walked": ["5.3"],
         })
+
+    def test_the_verb_reads_the_record_the_results_folder_holds_when_none_is_named(self):
+        results = scratch.temporary_folder(self, "lh-results-")
+        written(results, "walk.json", {"criteria": [criterion("5.1")], "variants": []})
+        written(results, "record.json", {"criteria": [{"number": "5.1"}, {"number": "5.2"}]})
+
+        code, stdout, _ = self.lighthouse("walk", "--results", results)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(stdout.strip().splitlines()[-1])["problems"], ["criterion 5.2 of the record has no entry"])
 
     def test_the_verb_refuses_a_results_folder_with_no_walk(self):
         results = scratch.temporary_folder(self, "lh-results-")

@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from lighthouse_tool.repo import Parser, Refusal, unreadable
 
 WALK = "walk.json"
+RECORD = "record.json"
 CRITERIA = "criteria"
 VARIANTS = "variants"
 
@@ -59,7 +60,7 @@ def read_walk(results: str) -> Dict[str, Any]:
     if not isinstance(criteria, list) or not all(is_criterion(entry) for entry in criteria):
         raise Refusal("{}: criteria is a list of {{number, seen, path, why}} with seen true or false".format(path))
     if not isinstance(variants, list) or not all(is_variant(entry) for entry in variants):
-        raise Refusal("{}: variants is a list of {{name, path, why}}".format(path))
+        raise Refusal("{}: variants is a list of {{name, path}}".format(path))
     return plan
 
 
@@ -92,20 +93,22 @@ def census_problems(numbers: Sequence[str], recorded: Optional[Sequence[str]]) -
 
 def criterion_problem(entry: Dict[str, Any]) -> Optional[str]:
     if not entry["seen"]:
-        return None if filled(entry["why"]) else "criterion {} is not seen in the product and does not say why".format(entry["number"])
-    if filled(entry["path"]) or filled(entry["why"]):
+        return None if filled(entry.get("why")) else "criterion {} is not seen in the product and does not say why".format(entry["number"])
+    if filled(entry.get("path")):
         return None
-    return "criterion {} is seen in the product and names neither a path nor why none walks it".format(entry["number"])
+    return "criterion {} is seen in the product and names no path: plan one, unproven with its cause when nothing here can walk it".format(
+        entry["number"]
+    )
 
 
 def variant_problem(entry: Dict[str, Any]) -> Optional[str]:
-    if filled(entry["path"]) or filled(entry["why"]):
+    if filled(entry.get("path")):
         return None
-    return "variant {} names neither a path nor why none visits it".format(entry["name"])
+    return "variant {} names no path: plan one there, unproven with its cause when nothing here can visit it".format(entry["name"])
 
 
 def unheld(label: str, entry: Dict[str, Any], held: Optional[Sequence[str]]) -> Optional[str]:
-    if held is None or not filled(entry["path"]) or entry["path"] in held:
+    if held is None or not filled(entry.get("path")) or entry["path"] in held:
         return None
     return "{} names the path '{}', which the findings do not hold".format(label, entry["path"])
 
@@ -130,16 +133,23 @@ def report_of(plan: Dict[str, Any], problems: Sequence[str]) -> Dict[str, Any]:
     return {
         "ok": not problems,
         "problems": list(problems),
-        "walked": [entry["number"] for entry in seen if filled(entry["path"])],
-        "not_walked": [entry["number"] for entry in seen if not filled(entry["path"])],
+        "walked": [entry["number"] for entry in seen if filled(entry.get("path"))],
+        "not_walked": [entry["number"] for entry in seen if not filled(entry.get("path"))],
     }
+
+
+def chosen_record(results: str) -> Optional[str]:
+    held = os.path.join(results, RECORD)
+    return held if os.path.isfile(held) else None
 
 
 def run(argv: List[str]) -> Tuple[int, Optional[str], Optional[str]]:
     try:
         options = parser().parse_args(argv[1:])
-        plan = read_walk(os.path.realpath(options.results))
-        recorded = record_numbers(options.record) if options.record else None
+        results = os.path.realpath(options.results)
+        plan = read_walk(results)
+        record = options.record or chosen_record(results)
+        recorded = record_numbers(record) if record else None
         held = finding_names(options.findings) if options.findings else None
     except Refusal as refusal:
         return 2, json.dumps({"error": str(refusal)}), "lighthouse walk: {}".format(refusal)
