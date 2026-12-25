@@ -39,6 +39,34 @@ class MarkTest(unittest.TestCase):
         self.assertEqual(lines[0], '{"step": "suite", "bu')
         self.assertEqual(json.loads(lines[1]), json.loads(stdout.strip().splitlines()[-1]))
 
+    def test_an_end_mark_carries_what_the_path_showed(self):
+        results = scratch.temporary_folder(self, "lh-results-")
+        mark(self, results, "--step", "drive", "--build", "feature", "--path", "sign in", "start")
+        code, stdout, stderr = mark(
+            self, results, "--step", "drive", "--build", "feature", "--path", "sign in",
+            "--outcome", "failed", "--saw", "the page stayed blank", "end",
+        )
+        self.assertEqual(code, 0, stderr)
+        with open(os.path.join(results, "marks.jsonl"), encoding="utf-8") as handle:
+            started, ended = [json.loads(line) for line in handle.read().splitlines()]
+        self.assertEqual((started["outcome"], started["saw"]), (None, None))
+        self.assertEqual((ended["outcome"], ended["saw"]), ("failed", "the page stayed blank"))
+
+    def test_mark_refuses_an_outcome_that_no_ended_path_holds(self):
+        results = scratch.temporary_folder(self, "lh-results-")
+        refused = (
+            ["--step", "drive", "--path", "sign in", "--outcome", "failed", "start"],
+            ["--step", "drive", "--outcome", "passed", "end"],
+            ["--step", "drive", "--path", "sign in", "--outcome", "skipped", "end"],
+            ["--step", "drive", "--path", "sign in", "--saw", "the page stayed blank", "end"],
+            ["--step", "drive", "--path", "sign in", "--outcome", "failed", "--saw", "blank\nthen gone", "end"],
+        )
+        for arguments in refused:
+            code, stdout, _ = mark(self, results, *arguments)
+            self.assertEqual(code, 2, arguments)
+            self.assertIn("error", json.loads(stdout))
+        self.assertFalse(os.path.exists(os.path.join(results, "marks.jsonl")))
+
     def test_mark_refuses_an_unknown_build_or_edge(self):
         results = scratch.temporary_folder(self, "lh-results-")
         for arguments in (["--step", "drive", "--build", "staging", "start"], ["--step", "drive", "middle"]):
