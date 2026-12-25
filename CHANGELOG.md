@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.0
+
+- The drive step is one sitting for each product: one driver opens the product once and drives every path of the surfaces that share it, each from where the one before left it, and restarts it only where a path's start needs a state of its own (ADR-0024). Before, each path began from a fresh instance.
+- Core is built and started only when a rule calls for it: a neighbour that failed twice on FEATURE, core trials, a sign_in that fails on FEATURE, an expected outcome that compares the two, or a FEATURE that will not build. A neighbour is probed on FEATURE in the same sitting; before, every neighbour was driven on both builds.
+- A figure for speed, processor, memory, frame rate or battery takes one sample for each case, and a figure for hardware the test machine is not is unproven with the cause `owner` before any driver is dispatched.
+- `lighthouse mark` takes `--outcome passed|failed|unproven` and `--saw <text>` on a path's end mark, and the new `lighthouse progress --results <dir>` prints what each ended path showed and which are still being driven, during a run and after one that stopped early.
+- The test skill writes `<results>/walk.json`: one entry for every criterion of the record, saying whether it is seen in the running product and which planned path walks it, whether or not an acceptance line covers it, and one for each variant in which the change looks or acts differently, such as an edition or a theme. The new `lighthouse walk --results <dir> [--record FILE] [--findings FILE]` exits 1 naming each criterion seen in the product and each variant with no path, each criterion not seen with no reason, and each named path the findings do not hold; without `--record` it reads `<results>/record.json` when the folder holds one. A criterion or variant nothing here can drive names a path planned as unproven, so the verdict lists it.
+- The vendored copy of the interphase record format takes the three keys interphase 0.25.0 adds, a criterion's `target` and `cites` and the record's `uncited`, so a record that holds them is read and not refused. Lighthouse reads none of them.
+
 ## 0.15.0
 
 - `lighthouse launch` takes `--routes FILE`, a JSON list of routes through the product that an earlier check could only read and not run, each with a `name`, how to `reach` it and what is `expected` there, and optionally the `msp` and `round` it came from (ADR-0023). It passes the file's path to the child session, and `lighthouse launch --help` names the flag, so a caller can tell whether this lighthouse takes it.

@@ -112,6 +112,12 @@
         "$ref": "#/$defs/unaffected_entry"
       }
     },
+    "uncited": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/uncited_entry"
+      }
+    },
     "feasibility": {
       "type": "object",
       "additionalProperties": false,
@@ -372,6 +378,17 @@
           "items": {
             "$ref": "k1-acceptance.schema.json"
           }
+        },
+        "target": {
+          "$ref": "#/$defs/measured_target"
+        },
+        "cites": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
         }
       },
       "allOf": [
@@ -473,6 +490,104 @@
           }
         }
       ]
+    },
+    "measured_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "bound",
+        "today"
+      ],
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/text"
+        },
+        "bound": {
+          "enum": [
+            "at-most",
+            "at-least"
+          ]
+        },
+        "limit": {
+          "type": "number"
+        },
+        "times_today": {
+          "type": "number",
+          "minimum": 0,
+          "not": {
+            "maximum": 0
+          }
+        },
+        "today": {
+          "$ref": "#/$defs/text"
+        },
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/target_part"
+          }
+        },
+        "probe": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "limit"
+              ]
+            },
+            {
+              "required": [
+                "times_today"
+              ]
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "parts"
+              ],
+              "properties": {
+                "bound": {
+                  "const": "at-most"
+                }
+              }
+            },
+            {
+              "required": [
+                "probe"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "target_part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part",
+        "held_by",
+        "command"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/text"
+        },
+        "held_by": {
+          "$ref": "#/$defs/text"
+        },
+        "command": {
+          "$ref": "#/$defs/text"
+        }
+      }
     },
     "step": {
       "type": "object",
@@ -609,6 +724,29 @@
         },
         "detail": {
           "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "uncited_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "kind"
+      ],
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "kind": {
+          "enum": [
+            "current",
+            "unchanged",
+            "rationale",
+            "rejected",
+            "structure",
+            "label"
+          ]
         }
       }
     },

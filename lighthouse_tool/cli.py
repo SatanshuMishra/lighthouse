@@ -22,6 +22,8 @@ COMMANDS = {
     "pr": "pr",
     "spend": "spend",
     "mark": "mark",
+    "progress": "progress",
+    "walk": "walk",
     "runs": "runs",
     "wait": "wait",
     "launch": "launch",

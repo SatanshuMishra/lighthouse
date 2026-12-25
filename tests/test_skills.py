@@ -435,6 +435,52 @@ class SkillsTest(unittest.TestCase):
         self.assertNotIn("limit", cost)
         self.assertIn("a slow step runs to its end", cost)
 
+    def test_the_drive_step_is_one_sitting_on_feature_with_core_only_when_called_for(self):
+        steps = section(scratch.skill_text("test"), "## Steps", "## Stopping early").replace("`", "")
+        for phrase in (
+            "Build and start core the same way in <results>/core only once a rule below calls for core",
+            "A run in which none of those arises never builds or starts core",
+            "are one sitting on a build",
+            "Never a fresh instance for each path",
+            "It is probed on core only after it failed twice on FEATURE",
+            "takes one sample for each case it names",
+            "adding --outcome passed, --outcome failed or --outcome unproven",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, steps)
+        self.assertNotIn("gets the same probe on core and on FEATURE", steps)
+        driver = driver_text().replace("`", "")
+        for phrase in (
+            "in one sitting",
+            "never a fresh instance for each path",
+            "adding --outcome passed, --outcome failed or --outcome unproven",
+            "never a second sample to steady it",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, driver)
+
+    def test_the_plan_walks_every_seen_criterion_and_visits_every_variant(self):
+        steps = section(scratch.skill_text("test"), "## Steps", "## Stopping early").replace("`", "")
+        for phrase in (
+            "whether or not an acceptance line covers it",
+            "write <results>/walk.json before any driver is dispatched",
+            "one entry for every criterion of that record under its number",
+            "still names a path: plan that path as the rule on what a check needs says, unproven with its cause and needs",
+            "Only a criterion that is not seen has a null path",
+            "names a path planned as unproven with its cause",
+            "may name a carried path, which is not driven again",
+            "that retry begins from the path's own start with the product restarted or reset first",
+            "the sitting visits each one once",
+            "run lighthouse walk --results <results>",
+            "run lighthouse walk --results <results> --findings <results>/findings.draft.json",
+            "a path of its still listed under driving ended without its mark",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, steps)
+        self.assertNotIn("Plan new-behaviour paths only for what no acceptance line covers", steps)
+        self.assertNotIn("has a null path and says why", steps)
+        self.assertIn("Every path you are given ends with its end mark", driver_text().replace("`", ""))
+
     def test_test_skill_dispatches_drivers_in_the_foreground(self):
         steps = section(scratch.skill_text("test"), "## Steps", "## Stopping early")
 
