@@ -2,7 +2,7 @@
 
 Status: accepted, on the owner's rulings of 2026-12-25: a targeted change is proven in the running product in minutes, as a person would, and a time limit is not a fix.
 
-In the snow-refinements run of 2026-12-25 the drive step ran 3 hours 22 minutes on a change to one screen's snow and ended with no verdict. Its marks show where the time went: 30 minutes on the 12 paths of the change, about 40 minutes on 9 neighbour paths each driven on core and on FEATURE, and over 87 minutes sampling processor use for a limit the spec sets on the owner's own computer, on a test machine that could not judge it. Each path began from a fresh instance of the product, and nothing was reported until the end, so four faults known in the first hour waited two more.
+In a recorded run of 2026-12-25 the drive step ran 3 hours 22 minutes on a change to one screen's animation and ended with no verdict. Its marks show where the time went: 30 minutes on the 12 paths of the change, about 40 minutes on 9 neighbour paths each driven on core and on FEATURE, and over 87 minutes sampling processor use for a limit the spec sets on the owner's own computer, on a test machine that could not judge it. Each path began from a fresh instance of the product, and nothing was reported until the end, so four faults known in the first hour waited two more.
 
 The drive step is now one person's pass over the change.
 
